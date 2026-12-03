@@ -32,6 +32,7 @@ import (
 	"github.com/sigstore/rekor-tiles/v2/internal/algorithmregistry"
 	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/transparency-dev/merkle/rfc6962"
 )
 
@@ -58,7 +59,7 @@ func generateTestPayload(receiptType byte, rawPubKey []byte) (msgHash [sha256.Si
 func generateValidRequest(t *testing.T) *pb.IdentityRequestV001 {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	rawPub := []byte(pub)
 	msgHash, vHash, payload := generateTestPayload(ReceiptTypeEd25519, rawPub)
@@ -80,12 +81,12 @@ func generateValidRequest(t *testing.T) *pb.IdentityRequestV001 {
 func generateValidMLDSARequest(t *testing.T) *pb.IdentityRequestV001 {
 	t.Helper()
 	priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	rawPub := priv.PublicKey().Bytes()
 	msgHash, vHash, payload := generateTestPayload(ReceiptTypeMLDSA44, rawPub)
 	sig, err := priv.Sign(nil, payload, nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	return &pb.IdentityRequestV001{
 		Credential: &pb.IdentityRequestV001_PublicKey{
@@ -103,12 +104,11 @@ func generateValidMLDSARequest(t *testing.T) *pb.IdentityRequestV001 {
 func TestToLogEntry(t *testing.T) {
 	req := generateValidRequest(t)
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	leafBytes, extraData, err := ToLogEntry(context.Background(), req, algReg, nil)
-	assert.NoError(t, err)
-	assert.NotNil(t, leafBytes)
-	assert.Len(t, leafBytes, 2+5*sha256.Size)
+	require.NoError(t, err)
+	require.Len(t, leafBytes, 2+5*sha256.Size)
 	assert.Equal(t, LeafVersion, leafBytes[0])
 	assert.Equal(t, ReceiptTypeEd25519, leafBytes[1])
 	assert.Equal(t, fmt.Appendf(nil, "%s:%s", ContextKeyName, hex.EncodeToString(req.GetPublicKey().GetContext())), extraData)
@@ -132,7 +132,7 @@ func TestToLogEntry(t *testing.T) {
 
 func TestToLogEntry_NoContext(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	rawPub := []byte(pub)
 	leafOwnerHash := sha256.Sum256(rawPub)
@@ -156,12 +156,12 @@ func TestToLogEntry_NoContext(t *testing.T) {
 	}
 
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	leafBytes, extraData, err := ToLogEntry(context.Background(), req, algReg, nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Nil(t, extraData)
-	assert.Len(t, leafBytes, 2+3*sha256.Size)
+	require.Len(t, leafBytes, 2+3*sha256.Size)
 	assert.Equal(t, LeafVersion, leafBytes[0])
 	assert.Equal(t, ReceiptTypeEd25519, leafBytes[1])
 	assert.Equal(t, leafOwnerHash[:], leafBytes[2:34])
@@ -171,13 +171,21 @@ func TestToLogEntry_NoContext(t *testing.T) {
 	assert.Equal(t, sigHash[:], leafBytes[66:98])
 }
 
+func TestToLogEntry_NilAlgorithmRegistry(t *testing.T) {
+	req := generateValidRequest(t)
+
+	leafBytes, _, err := ToLogEntry(context.Background(), req, nil, nil)
+	assert.ErrorContains(t, err, "algorithm registry must be provided")
+	assert.Nil(t, leafBytes)
+}
+
 func TestToLogEntry_InvalidSignature(t *testing.T) {
 	req := generateValidRequest(t)
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
-	// Invalidate the signature by flipping the first byte
-	req.GetPublicKey().Signature[0] ^= 0xFF
+	// Invalidate the signature by flipping the last byte (in S, keeping R canonical)
+	req.GetPublicKey().Signature[len(req.GetPublicKey().Signature)-1] ^= 0xFF
 
 	leafBytes, _, err := ToLogEntry(context.Background(), req, algReg, nil)
 	assert.Error(t, err)
@@ -185,16 +193,98 @@ func TestToLogEntry_InvalidSignature(t *testing.T) {
 	assert.Nil(t, leafBytes)
 }
 
+func TestToLogEntry_InvalidEd25519Point(t *testing.T) {
+	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
+	require.NoError(t, err)
+
+	msgHash := sha256.Sum256([]byte("test message"))
+
+	// Identity point (0, 1) encoded in RFC 8032 little-endian form: [0x01, 0x00, ..., 0x00].
+	// With A = (0, 1) and sig = R(0, 1) || S(0), standard ed25519.Verify accepts any message.
+	identityPoint := make([]byte, ed25519.PublicKeySize)
+	identityPoint[0] = 0x01
+	forgedSig := make([]byte, ed25519.SignatureSize)
+	forgedSig[0] = 0x01
+
+	// Non-canonical encoding of (0, 1) with y = 1 + p = 2^255 - 18.
+	nonCanonicalY := bytes.Repeat([]byte{0xff}, ed25519.PublicKeySize)
+	nonCanonicalY[0] = 0xee
+	nonCanonicalY[31] = 0x7f
+
+	// Non-canonical encoding of (0, 1) with x = 0 and sign bit set.
+	nonCanonicalSign := make([]byte, ed25519.PublicKeySize)
+	nonCanonicalSign[0] = 0x01
+	nonCanonicalSign[31] = 0x80
+
+	// Valid prime-order key with a small-order R point in the signature.
+	validPub, _, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name        string
+		pubKey      []byte
+		sig         []byte
+		errContains string
+	}{
+		{
+			name:        "small-order identity public key with forged signature",
+			pubKey:      identityPoint,
+			sig:         forgedSig,
+			errContains: "invalid Ed25519 public key",
+		},
+		{
+			name:        "non-canonical y >= p public key",
+			pubKey:      nonCanonicalY,
+			sig:         forgedSig,
+			errContains: "invalid Ed25519 public key",
+		},
+		{
+			name:        "non-canonical sign bit public key",
+			pubKey:      nonCanonicalSign,
+			sig:         forgedSig,
+			errContains: "invalid Ed25519 public key",
+		},
+		{
+			name:        "small-order R point in signature",
+			pubKey:      []byte(validPub),
+			sig:         forgedSig,
+			errContains: "invalid Ed25519 signature",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cred := &pb.PublicKeyCredential{
+				Algorithm: pb.PublicKeyCredential_ED25519,
+				PublicKey: tc.pubKey,
+				Signature: tc.sig,
+			}
+			req := &pb.IdentityRequestV001{
+				Credential: &pb.IdentityRequestV001_PublicKey{PublicKey: cred},
+				Message:    msgHash[:],
+			}
+
+			leafBytes, _, err := ToLogEntry(context.Background(), req, algReg, nil)
+			assert.ErrorContains(t, err, tc.errContains)
+			assert.Nil(t, leafBytes)
+
+			entryHash, err := ToEntryHash(msgHash[:], cred)
+			assert.ErrorContains(t, err, tc.errContains)
+			assert.Nil(t, entryHash)
+		})
+	}
+}
+
 func TestToLogEntry_SignatureBinding(t *testing.T) {
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	rawPub := []byte(pub)
 
 	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	t.Run("wrong receipt type in signed payload", func(t *testing.T) {
 		msgHash, vHash, payload := generateTestPayload(ReceiptTypeMLDSA44, rawPub)
@@ -259,12 +349,11 @@ func TestToLogEntry_SignatureBinding(t *testing.T) {
 func TestToLogEntry_MLDSA(t *testing.T) {
 	req := generateValidMLDSARequest(t)
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	leafBytes, extraData, err := ToLogEntry(context.Background(), req, algReg, nil)
-	assert.NoError(t, err)
-	assert.NotNil(t, leafBytes)
-	assert.Len(t, leafBytes, 2+5*sha256.Size)
+	require.NoError(t, err)
+	require.Len(t, leafBytes, 2+5*sha256.Size)
 	assert.Equal(t, LeafVersion, leafBytes[0])
 	assert.Equal(t, ReceiptTypeMLDSA44, leafBytes[1])
 	assert.Equal(t, fmt.Appendf(nil, "%s:%s", ContextKeyName, hex.EncodeToString(req.GetPublicKey().GetContext())), extraData)
@@ -288,33 +377,32 @@ func TestToLogEntry_MLDSA(t *testing.T) {
 
 func TestToLogEntry_MLDSA_NonEmptyContextRejected(t *testing.T) {
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	rawPub := priv.PublicKey().Bytes()
 	msgHash, vHash, payload := generateTestPayload(ReceiptTypeMLDSA44, rawPub)
 	sig, err := priv.Sign(nil, payload, &mldsa.Options{Context: "non-empty"})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
+	cred := &pb.PublicKeyCredential{
+		Algorithm: pb.PublicKeyCredential_ML_DSA_44,
+		PublicKey: rawPub,
+		Signature: sig,
+		Context:   vHash[:],
+	}
 	req := &pb.IdentityRequestV001{
-		Credential: &pb.IdentityRequestV001_PublicKey{
-			PublicKey: &pb.PublicKeyCredential{
-				Algorithm: pb.PublicKeyCredential_ML_DSA_44,
-				PublicKey: rawPub,
-				Signature: sig,
-				Context:   vHash[:],
-			},
-		},
-		Message: msgHash[:],
+		Credential: &pb.IdentityRequestV001_PublicKey{PublicKey: cred},
+		Message:    msgHash[:],
 	}
 
 	leafBytes, _, err := ToLogEntry(context.Background(), req, algReg, nil)
 	assert.ErrorContains(t, err, "invalid signature")
 	assert.Nil(t, leafBytes)
 
-	entryHash, err := ToEntryHash(pb.PublicKeyCredential_ML_DSA_44, rawPub, sig, msgHash[:], vHash[:])
+	entryHash, err := ToEntryHash(msgHash[:], cred)
 	assert.ErrorContains(t, err, "invalid signature")
 	assert.Nil(t, entryHash)
 }
@@ -322,7 +410,7 @@ func TestToLogEntry_MLDSA_NonEmptyContextRejected(t *testing.T) {
 func TestToLogEntry_InvalidSignature_MLDSA(t *testing.T) {
 	req := generateValidMLDSARequest(t)
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	// Invalidate the signature by flipping the first byte
 	req.GetPublicKey().Signature[0] ^= 0xFF
@@ -336,7 +424,7 @@ func TestToLogEntry_InvalidSignature_MLDSA(t *testing.T) {
 func TestToLogEntry_InvalidSignatureLength(t *testing.T) {
 	req := generateValidRequest(t)
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	req.GetPublicKey().Signature = []byte("short-sig")
 
@@ -349,7 +437,7 @@ func TestToLogEntry_InvalidSignatureLength(t *testing.T) {
 func TestToLogEntry_InvalidSignatureLength_MLDSA(t *testing.T) {
 	req := generateValidMLDSARequest(t)
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	req.GetPublicKey().Signature = []byte("short-sig")
 
@@ -363,7 +451,7 @@ func TestToLogEntry_UnsupportedAlgorithm(t *testing.T) {
 	req := generateValidRequest(t)
 	// Client algorithm registry does not permit pure Ed25519
 	algReg, err := algorithmregistry.AlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	leafBytes, _, err := ToLogEntry(context.Background(), req, algReg, nil)
 	assert.Error(t, err)
@@ -372,7 +460,7 @@ func TestToLogEntry_UnsupportedAlgorithm(t *testing.T) {
 
 	// Identity algorithm registry restricted to Ed25519 rejects ML-DSA-44
 	edOnlyReg, err := algorithmregistry.IdentityAlgorithmRegistry([]string{"ed25519"})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	mldsaReq := generateValidMLDSARequest(t)
 	leafBytes, _, err = ToLogEntry(context.Background(), mldsaReq, edOnlyReg, nil)
 	assert.Error(t, err)
@@ -382,14 +470,14 @@ func TestToLogEntry_UnsupportedAlgorithm(t *testing.T) {
 
 func TestToLogEntry_InvalidPublicKey(t *testing.T) {
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	t.Run("Ed25519 SPKI DER rejected", func(t *testing.T) {
 		req := generateValidRequest(t)
 		pub, _, err := ed25519.GenerateKey(rand.Reader)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		spkiDER, err := x509.MarshalPKIXPublicKey(pub)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		req.GetPublicKey().PublicKey = spkiDER
 
 		leafBytes, _, err := ToLogEntry(context.Background(), req, algReg, nil)
@@ -400,9 +488,9 @@ func TestToLogEntry_InvalidPublicKey(t *testing.T) {
 	t.Run("ML-DSA-44 SPKI DER rejected", func(t *testing.T) {
 		req := generateValidMLDSARequest(t)
 		priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		spkiDER, err := x509.MarshalPKIXPublicKey(priv.PublicKey())
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		req.GetPublicKey().PublicKey = spkiDER
 
 		leafBytes, _, err := ToLogEntry(context.Background(), req, algReg, nil)
@@ -413,7 +501,7 @@ func TestToLogEntry_InvalidPublicKey(t *testing.T) {
 	t.Run("ML-DSA-65 raw key rejected", func(t *testing.T) {
 		req := generateValidMLDSARequest(t)
 		mldsa65Priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		req.GetPublicKey().PublicKey = mldsa65Priv.PublicKey().Bytes()
 
 		leafBytes, _, err := ToLogEntry(context.Background(), req, algReg, nil)
@@ -515,7 +603,7 @@ func TestValidate(t *testing.T) {
 
 func TestToEntryHash(t *testing.T) {
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	tests := []struct {
 		name string
@@ -534,22 +622,28 @@ func TestToEntryHash(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			leafBytes, _, err := ToLogEntry(context.Background(), tc.req, algReg, nil)
-			assert.NoError(t, err)
+			require.NoError(t, err)
 
 			expectedHash := rfc6962.DefaultHasher.HashLeaf(leafBytes)
 
-			h, err := ToEntryHash(tc.req.GetPublicKey().GetAlgorithm(), tc.req.GetPublicKey().GetPublicKey(), tc.req.GetPublicKey().GetSignature(), tc.req.Message, tc.req.GetPublicKey().GetContext())
-			assert.NoError(t, err)
+			h, err := ToEntryHash(tc.req.Message, tc.req.GetPublicKey())
+			require.NoError(t, err)
 			assert.Equal(t, expectedHash, h)
 		})
 	}
+
+	_, err = ToEntryHash(bytes.Repeat([]byte{0x01}, 32), nil)
+	assert.ErrorContains(t, err, "public key credential is nil")
+
+	_, err = ToEntryHash([]byte("short"), generateValidRequest(t).GetPublicKey())
+	assert.ErrorContains(t, err, "invalid message hash size")
 }
 
 // TestKnownAnswerVectors checks deterministic Ed25519 and OIDC leaf bytes and
 // RFC 6962 entry hashes against independently computed C2SP/C2SP#244 vectors.
 func TestKnownAnswerVectors(t *testing.T) {
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	msgHash := sha256.Sum256([]byte("c2sp-identity-transparency-kat-message"))
 
@@ -557,11 +651,11 @@ func TestKnownAnswerVectors(t *testing.T) {
 		seed := bytes.Repeat([]byte{0x42}, ed25519.SeedSize)
 		priv := ed25519.NewKeyFromSeed(seed)
 		rawPub := []byte(priv.Public().(ed25519.PublicKey))
-		assert.Equal(t, "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12", hex.EncodeToString(rawPub))
+		require.Equal(t, "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12", hex.EncodeToString(rawPub))
 
 		ctxHash := sha256.Sum256([]byte("c2sp-identity-transparency-kat-context"))
 		sig, err := hex.DecodeString("69ab68f790c8de3ec1fafef7836ce5ba62e16ed3917da3ad63cb0c436d88d8f22a3cec1f3b70f3a278124f480aac37221ea82cd9d33b899382257e1ff0b3e206")
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		cred := &pb.PublicKeyCredential{
 			Algorithm: pb.PublicKeyCredential_ED25519,
@@ -575,7 +669,7 @@ func TestKnownAnswerVectors(t *testing.T) {
 		}
 
 		leafBytes, _, err := ToLogEntry(context.Background(), req, algReg, nil)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t,
 			"01013097e2dee2cb4a34b53840cdb705aed71067c36f68db0e0f559c3f3fa04331"+
 				"5f09ec6135dc86bcc939d8933d5a2ea0587a149d00a02da178a47519f2215519"+
@@ -585,8 +679,8 @@ func TestKnownAnswerVectors(t *testing.T) {
 			hex.EncodeToString(leafBytes),
 		)
 
-		entryHash, err := ToEntryHash(cred.Algorithm, cred.PublicKey, cred.Signature, msgHash[:], cred.Context)
-		assert.NoError(t, err)
+		entryHash, err := ToEntryHash(msgHash[:], cred)
+		require.NoError(t, err)
 		assert.Equal(t, "568d8f1edbcdb5b2e0d000d5f3ef52bb9e4b24a306bb0b265eeb912ab159a5f0", hex.EncodeToString(entryHash))
 	})
 
@@ -612,7 +706,7 @@ func TestKnownAnswerVectors(t *testing.T) {
 		)
 
 		entryHash, err := ToOIDCEntryHash(msgHash[:], claims)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		assert.Equal(t, "12661ddfc954ca5b8c33f5257e4028eb02b6ce4e28e333673c43c55d69a73bc2", hex.EncodeToString(entryHash))
 	})
 }
@@ -648,7 +742,7 @@ func TestToLogEntry_OidcInvalidToken(t *testing.T) {
 	assert.Nil(t, leafBytes)
 
 	cfg, err := config.Read([]byte("{}"))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	ctx := config.With(context.Background(), cfg)
 	pool := server.NewIssuerPool(cfg)
 
@@ -673,7 +767,7 @@ func TestToLogEntry_OidcValid(t *testing.T) {
 		}
 	}`, m.server.URL, m.server.URL)
 	cfg, err := config.Read([]byte(cfgJSON))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	ctx = config.With(ctx, cfg)
 	pool := server.NewIssuerPool(cfg)
 
@@ -689,7 +783,7 @@ func TestToLogEntry_OidcValid(t *testing.T) {
 	}
 
 	leafBytes, extraData, err := ToLogEntry(ctx, req, nil, pool)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	expectedClaims := map[string]string{
 		"identity": "foo@example.com",
 		"issuer":   m.server.URL,
@@ -701,7 +795,7 @@ func TestToLogEntry_OidcValid(t *testing.T) {
 	// 1B version (0x01) + 1B ReceiptType (0x00) + 32B SHA256(issuer) + 32B SHA256(msgHash) +
 	// 3 * 64B sorted (SHA256(SHA256(name)) || SHA256(SHA256(val))) + 32B SHA256("")
 	expectedLen := 2 + 32 + 32 + len(expectedClaims)*64 + 32
-	assert.Len(t, leafBytes, expectedLen)
+	require.Len(t, leafBytes, expectedLen)
 	assert.Equal(t, LeafVersion, leafBytes[0])
 	assert.Equal(t, ReceiptTypeNull, leafBytes[1])
 
@@ -753,7 +847,7 @@ func TestToOIDCEntryHash(t *testing.T) {
 		}
 	}`, m.server.URL, m.server.URL)
 	cfg, err := config.Read([]byte(cfgJSON))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	ctx = config.With(ctx, cfg)
 	pool := server.NewIssuerPool(cfg)
 
@@ -769,7 +863,7 @@ func TestToOIDCEntryHash(t *testing.T) {
 	}
 
 	leafBytes, _, err := ToLogEntry(ctx, req, nil, pool)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	expectedHash := rfc6962.DefaultHasher.HashLeaf(leafBytes)
 
 	claims := map[string]string{
@@ -778,7 +872,7 @@ func TestToOIDCEntryHash(t *testing.T) {
 		"subject":  "test-sub",
 	}
 	gotHash, err := ToOIDCEntryHash(msgHash[:], claims)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.Equal(t, expectedHash, gotHash)
 
 	_, err = ToOIDCEntryHash([]byte("short"), claims)

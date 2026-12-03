@@ -30,6 +30,7 @@ import (
 	"github.com/sigstore/fulcio/pkg/identity"
 	"github.com/sigstore/rekor-tiles/v2/internal/algorithmregistry"
 	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf"
+	"github.com/sigstore/sigstore/pkg/cryptoutils"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/transparency-dev/merkle/rfc6962"
 )
@@ -49,6 +50,27 @@ type hashedNameValue struct {
 	valDoubleHash  [sha256.Size]byte
 }
 
+func validatePublicKeyCredential(cred *pb.PublicKeyCredential) error {
+	if cred == nil {
+		return errors.New("public key credential is nil")
+	}
+	switch cred.GetAlgorithm() {
+	case pb.PublicKeyCredential_ED25519, pb.PublicKeyCredential_ML_DSA_44:
+	default:
+		return errors.New("unsupported or missing public key algorithm")
+	}
+	if len(cred.GetPublicKey()) == 0 {
+		return errors.New("public key is empty")
+	}
+	if len(cred.GetSignature()) == 0 {
+		return errors.New("signature is empty")
+	}
+	if len(cred.GetContext()) > 0 && len(cred.GetContext()) != sha256.Size {
+		return errors.New("invalid context value hash size, must be 32 bytes")
+	}
+	return nil
+}
+
 func validate(req *pb.IdentityRequestV001) error {
 	if req == nil {
 		return errors.New("request is nil")
@@ -56,19 +78,8 @@ func validate(req *pb.IdentityRequestV001) error {
 
 	switch cred := req.Credential.(type) {
 	case *pb.IdentityRequestV001_PublicKey:
-		switch cred.PublicKey.GetAlgorithm() {
-		case pb.PublicKeyCredential_ED25519, pb.PublicKeyCredential_ML_DSA_44:
-		default:
-			return errors.New("unsupported or missing public key algorithm")
-		}
-		if len(cred.PublicKey.GetPublicKey()) == 0 {
-			return errors.New("public key is empty")
-		}
-		if len(cred.PublicKey.GetSignature()) == 0 {
-			return errors.New("signature is empty")
-		}
-		if len(cred.PublicKey.GetContext()) > 0 && len(cred.PublicKey.GetContext()) != sha256.Size {
-			return errors.New("invalid context value hash size, must be 32 bytes")
+		if err := validatePublicKeyCredential(cred.PublicKey); err != nil {
+			return err
 		}
 	case *pb.IdentityRequestV001_Oidc:
 		if len(cred.Oidc.GetToken()) == 0 {
@@ -145,6 +156,99 @@ func computeOIDCLeaf(message []byte, issuer string, oidcClaims map[string]string
 	return appendReceiptHash(leafPrefix, nullReceiptHash)
 }
 
+func publicKeyToLogEntry(cred *pb.PublicKeyCredential, message []byte, algorithmRegistry *signature.AlgorithmRegistryConfig) ([]byte, []byte, error) {
+	pubKey := cred.GetPublicKey()
+	sig := cred.GetSignature()
+
+	var (
+		pub         crypto.PublicKey
+		receiptType byte
+		verify      func(payload []byte) error
+	)
+	switch cred.GetAlgorithm() {
+	case pb.PublicKeyCredential_ED25519:
+		if len(pubKey) != ed25519.PublicKeySize {
+			return nil, nil, fmt.Errorf("invalid public key length, must be %d bytes for Ed25519", ed25519.PublicKeySize)
+		}
+		if len(sig) != ed25519.SignatureSize {
+			return nil, nil, fmt.Errorf("invalid signature length, must be %d bytes for Ed25519", ed25519.SignatureSize)
+		}
+		edPub := ed25519.PublicKey(pubKey)
+		if err := cryptoutils.ValidateEd25519PublicKey(edPub); err != nil {
+			return nil, nil, fmt.Errorf("invalid Ed25519 public key: %w", err)
+		}
+		if err := cryptoutils.ValidateEd25519SignatureR(sig); err != nil {
+			return nil, nil, fmt.Errorf("invalid Ed25519 signature: %w", err)
+		}
+		pub = edPub
+		receiptType = ReceiptTypeEd25519
+		verify = func(payload []byte) error {
+			if !ed25519.Verify(edPub, payload, sig) {
+				return errors.New("invalid signature")
+			}
+			return nil
+		}
+
+	case pb.PublicKeyCredential_ML_DSA_44:
+		if len(pubKey) != mldsa.MLDSA44().PublicKeySize() {
+			return nil, nil, fmt.Errorf("invalid public key length, must be %d bytes for ML-DSA-44", mldsa.MLDSA44().PublicKeySize())
+		}
+		if len(sig) != mldsa.MLDSA44().SignatureSize() {
+			return nil, nil, fmt.Errorf("invalid signature length, must be %d bytes for ML-DSA-44", mldsa.MLDSA44().SignatureSize())
+		}
+		mldsaPub, err := mldsa.NewPublicKey(mldsa.MLDSA44(), pubKey)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to parse ML-DSA-44 public key: %w", err)
+		}
+		pub = mldsaPub
+		receiptType = ReceiptTypeMLDSA44
+		verify = func(payload []byte) error {
+			if err := mldsa.Verify(mldsaPub, payload, sig, nil); err != nil {
+				return errors.New("invalid signature")
+			}
+			return nil
+		}
+
+	default:
+		return nil, nil, errors.New("unsupported or missing public key algorithm")
+	}
+
+	if algorithmRegistry != nil {
+		valid, err := algorithmregistry.CheckAlgorithm(pub, crypto.Hash(0), algorithmRegistry)
+		if err != nil {
+			return nil, nil, fmt.Errorf("checking entry algorithm: %w", err)
+		}
+		if !valid {
+			return nil, nil, &algorithmregistry.UnsupportedAlgorithm{Pub: pub, Alg: crypto.Hash(0)}
+		}
+	}
+
+	var pairs []hashedNameValue
+	var extraData []byte
+	if contextBytes := cred.GetContext(); len(contextBytes) > 0 {
+		k1 := sha256.Sum256([]byte(ContextKeyName))
+		pairs = []hashedNameValue{{
+			nameDoubleHash: sha256.Sum256(k1[:]),
+			valDoubleHash:  sha256.Sum256(contextBytes),
+		}}
+		extraData = fmt.Appendf(nil, "%s:%s", ContextKeyName, hex.EncodeToString(contextBytes))
+	}
+
+	leafOwnerHash := sha256.Sum256(pubKey)
+	leafPrefix := computeLeafPrefix(receiptType, leafOwnerHash, message, pairs)
+	payload := computeSignaturePayload(leafPrefix)
+
+	if err := verify(payload); err != nil {
+		return nil, nil, err
+	}
+
+	// Note: Rekor does not currently store the signature as a receipt
+	// to prove a valid credential was provided. In a future revision,
+	// Rekor will persist the signature in out-of-tree storage.
+	sigHash := sha256.Sum256(sig)
+	return appendReceiptHash(leafPrefix, sigHash), extraData, nil
+}
+
 // ToLogEntry validates an identity request, verifies its public key signature
 // or OIDC credential, and returns the unhashed leaf format along with the
 // formatted extraData bytes for the transparency log proof.
@@ -155,90 +259,10 @@ func ToLogEntry(ctx context.Context, req *pb.IdentityRequestV001, algorithmRegis
 
 	switch cred := req.Credential.(type) {
 	case *pb.IdentityRequestV001_PublicKey:
-		pubKey := cred.PublicKey.GetPublicKey()
-		sig := cred.PublicKey.GetSignature()
-
-		var (
-			pub         crypto.PublicKey
-			receiptType byte
-			verify      func(payload []byte) error
-		)
-		switch cred.PublicKey.GetAlgorithm() {
-		case pb.PublicKeyCredential_ED25519:
-			if len(pubKey) != ed25519.PublicKeySize {
-				return nil, nil, fmt.Errorf("invalid public key length, must be %d bytes for Ed25519", ed25519.PublicKeySize)
-			}
-			if len(sig) != ed25519.SignatureSize {
-				return nil, nil, fmt.Errorf("invalid signature length, must be %d bytes for Ed25519", ed25519.SignatureSize)
-			}
-			edPub := ed25519.PublicKey(pubKey)
-			pub = edPub
-			receiptType = ReceiptTypeEd25519
-			verify = func(payload []byte) error {
-				if !ed25519.Verify(edPub, payload, sig) {
-					return errors.New("invalid signature")
-				}
-				return nil
-			}
-
-		case pb.PublicKeyCredential_ML_DSA_44:
-			if len(pubKey) != mldsa.MLDSA44().PublicKeySize() {
-				return nil, nil, fmt.Errorf("invalid public key length, must be %d bytes for ML-DSA-44", mldsa.MLDSA44().PublicKeySize())
-			}
-			if len(sig) != mldsa.MLDSA44().SignatureSize() {
-				return nil, nil, fmt.Errorf("invalid signature length, must be %d bytes for ML-DSA-44", mldsa.MLDSA44().SignatureSize())
-			}
-			mldsaPub, err := mldsa.NewPublicKey(mldsa.MLDSA44(), pubKey)
-			if err != nil {
-				return nil, nil, fmt.Errorf("failed to parse ML-DSA-44 public key: %w", err)
-			}
-			pub = mldsaPub
-			receiptType = ReceiptTypeMLDSA44
-			verify = func(payload []byte) error {
-				if err := mldsa.Verify(mldsaPub, payload, sig, nil); err != nil {
-					return errors.New("invalid signature")
-				}
-				return nil
-			}
-
-		default:
-			return nil, nil, errors.New("unsupported or missing public key algorithm")
+		if algorithmRegistry == nil {
+			return nil, nil, errors.New("algorithm registry must be provided")
 		}
-
-		if algorithmRegistry != nil {
-			valid, err := algorithmregistry.CheckAlgorithm(pub, crypto.Hash(0), algorithmRegistry)
-			if err != nil {
-				return nil, nil, fmt.Errorf("checking entry algorithm: %w", err)
-			}
-			if !valid {
-				return nil, nil, &algorithmregistry.UnsupportedAlgorithm{Pub: pub, Alg: crypto.Hash(0)}
-			}
-		}
-
-		var pairs []hashedNameValue
-		var extraData []byte
-		if contextBytes := cred.PublicKey.GetContext(); len(contextBytes) > 0 {
-			k1 := sha256.Sum256([]byte(ContextKeyName))
-			pairs = []hashedNameValue{{
-				nameDoubleHash: sha256.Sum256(k1[:]),
-				valDoubleHash:  sha256.Sum256(contextBytes),
-			}}
-			extraData = fmt.Appendf(nil, "%s:%s", ContextKeyName, hex.EncodeToString(contextBytes))
-		}
-
-		leafOwnerHash := sha256.Sum256(pubKey)
-		leafPrefix := computeLeafPrefix(receiptType, leafOwnerHash, req.GetMessage(), pairs)
-		payload := computeSignaturePayload(leafPrefix)
-
-		if err := verify(payload); err != nil {
-			return nil, nil, err
-		}
-
-		// Note: Rekor does not currently store the signature as a receipt
-		// to prove a valid credential was provided. In a future revision,
-		// Rekor will persist the signature in out-of-tree storage.
-		sigHash := sha256.Sum256(sig)
-		return appendReceiptHash(leafPrefix, sigHash), extraData, nil
+		return publicKeyToLogEntry(cred.PublicKey, req.GetMessage(), algorithmRegistry)
 
 	case *pb.IdentityRequestV001_Oidc:
 		issuer, claims, err := extractOIDCClaims(ctx, cred.Oidc.GetToken(), pool)
@@ -263,25 +287,21 @@ func ToLogEntry(ctx context.Context, req *pb.IdentityRequestV001, algorithmRegis
 		return computeOIDCLeaf(req.GetMessage(), issuer, claims), extraData, nil
 
 	default:
-		return nil, nil, errors.New("unsupported credential type")
+		return nil, nil, errors.New("unsupported or missing credential type")
 	}
 }
 
-// ToEntryHash reconstructs the identity log entry from bundle-signed
-// inputs and returns its entry hash.
-func ToEntryHash(algorithm pb.PublicKeyCredential_Algorithm, publicKey []byte, signature []byte, message []byte, contextBytes []byte) ([]byte, error) {
-	req := &pb.IdentityRequestV001{
-		Credential: &pb.IdentityRequestV001_PublicKey{
-			PublicKey: &pb.PublicKeyCredential{
-				Algorithm: algorithm,
-				PublicKey: publicKey,
-				Signature: signature,
-				Context:   contextBytes,
-			},
-		},
-		Message: message,
+// ToEntryHash validates a public key credential, verifies its signature over
+// the leaf prefix, reconstructs the identity log entry, and returns its
+// RFC 6962 entry hash.
+func ToEntryHash(message []byte, cred *pb.PublicKeyCredential) ([]byte, error) {
+	if err := validatePublicKeyCredential(cred); err != nil {
+		return nil, err
 	}
-	leafBytes, _, err := ToLogEntry(context.Background(), req, nil, nil)
+	if len(message) != sha256.Size {
+		return nil, errors.New("invalid message hash size, must be 32 bytes")
+	}
+	leafBytes, _, err := publicKeyToLogEntry(cred, message, nil)
 	if err != nil {
 		return nil, err
 	}

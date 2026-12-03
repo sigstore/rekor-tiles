@@ -281,7 +281,7 @@ func TestCreateIdentityEntry(t *testing.T) {
 			expectedCode: codes.InvalidArgument,
 		},
 		{
-			name: "unsupported algorithm with defaultAlgReg",
+			name: "unspecified algorithm",
 			req: &pb.IdentityRequestV001{
 				Credential: &pb.IdentityRequestV001_PublicKey{
 					PublicKey: &pb.PublicKeyCredential{
@@ -378,8 +378,8 @@ func TestCreateIdentityEntry(t *testing.T) {
 			ctx := grpc.NewContextWithServerTransportStream(context.Background(), stream)
 			gotBody, gotErr := server.CreateEntry(ctx, test.req)
 			if test.expectError == nil {
-				assert.NoError(t, gotErr)
-				assert.NotNil(t, gotBody)
+				require.NoError(t, gotErr)
+				require.NotNil(t, gotBody)
 				assert.Equal(t, "text/plain", gotBody.ContentType)
 
 				if test.isDup {
@@ -394,15 +394,15 @@ func TestCreateIdentityEntry(t *testing.T) {
 				}
 
 				var p proof.TLogProof
-				assert.NoError(t, p.Unmarshal(gotBody.Data))
+				require.NoError(t, p.Unmarshal(gotBody.Data))
 				assert.Equal(t, uint64(1), p.Index)
-				assert.Len(t, p.Hashes, 1)
+				require.Len(t, p.Hashes, 1)
 				assert.Equal(t, proofHash, p.Hashes[0][:])
 				assert.Equal(t, []byte("checkpoint\n"), p.Checkpoint)
 				assert.Equal(t, test.expectedExtraData, p.ExtraData)
 			} else {
 				s, ok := status.FromError(gotErr)
-				assert.True(t, ok)
+				require.True(t, ok)
 				assert.Equal(t, test.expectedCode, s.Code())
 				assert.ErrorContains(t, gotErr, test.expectError.Error())
 			}

@@ -229,7 +229,7 @@ func testIdentityReadWrite(t *testing.T, config backendConfig) {
 			noteVerifiers := []signednote.Verifier{noteVerifier, witnessNoteVerifier}
 			expectedExtraData := fmt.Appendf(nil, "%s:%s", identity_v1.ContextKeyName, hex.EncodeToString(contextVal[:]))
 
-			leafHash, err := identity_v1.ToEntryHash(tt.algorithm, pubBytes, sig, req.Message, contextVal[:])
+			leafHash, err := identity_v1.ToEntryHash(req.Message, req.GetPublicKey())
 			require.NoError(t, err)
 
 			pr, _ := verifyIdentityProof(t, respBody, leafHash, expectedExtraData, noteVerifiers)
