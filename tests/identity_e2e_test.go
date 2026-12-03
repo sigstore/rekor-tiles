@@ -23,7 +23,6 @@ import (
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -32,7 +31,6 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
 	"github.com/sigstore/rekor-tiles/v2/pkg/client/read"
 	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf"
 	"github.com/sigstore/rekor-tiles/v2/pkg/note"
@@ -116,16 +114,19 @@ func testIdentityReadWrite(t *testing.T, config backendConfig) {
 	require.NoError(t, err)
 
 	tests := []struct {
-		name      string
-		algorithm v1.PublicKeyDetails
+		name        string
+		algorithm   pb.PublicKeyCredential_Algorithm
+		receiptType byte
 	}{
 		{
-			name:      "ED25519",
-			algorithm: v1.PublicKeyDetails_PKIX_ED25519,
+			name:        "ED25519",
+			algorithm:   pb.PublicKeyCredential_ED25519,
+			receiptType: identity_v1.ReceiptTypeEd25519,
 		},
 		{
-			name:      "ML_DSA_44",
-			algorithm: v1.PublicKeyDetails_ML_DSA_44,
+			name:        "ML_DSA_44",
+			algorithm:   pb.PublicKeyCredential_ML_DSA_44,
+			receiptType: identity_v1.ReceiptTypeMLDSA44,
 		},
 	}
 
@@ -147,48 +148,49 @@ func testIdentityReadWrite(t *testing.T, config backendConfig) {
 			require.NoError(t, err)
 			initialTreeSize := checkpoint.Size
 
-			var pubBytes []byte
-			var sig []byte
-
 			// Create a message hash
 			message := []byte("hello world")
 			msgHash := sha256.Sum256(message)
+			msgDoubleHash := sha256.Sum256(msgHash[:])
 
 			contextKey := sha256.Sum256([]byte(identity_v1.ContextKeyName))
 			contextVal := sha256.Sum256([]byte("bar"))
-
-			payload := []byte("c2sp.org/identity-transparency/v1\x00")
-			msgDoubleHash := sha256.Sum256(msgHash[:])
-			payload = append(payload, msgDoubleHash[:]...)
-
 			keyDoubleHash := sha256.Sum256(contextKey[:])
 			valDoubleHash := sha256.Sum256(contextVal[:])
-			payload = append(payload, keyDoubleHash[:]...)
-			payload = append(payload, valDoubleHash[:]...)
+
+			buildPayload := func(rawPub []byte) []byte {
+				leafOwnerHash := sha256.Sum256(rawPub)
+				payload := append([]byte(identity_v1.SpecDomainSeparator), 0x00, identity_v1.LeafVersion, tt.receiptType)
+				payload = append(payload, leafOwnerHash[:]...)
+				payload = append(payload, msgDoubleHash[:]...)
+				payload = append(payload, keyDoubleHash[:]...)
+				payload = append(payload, valDoubleHash[:]...)
+				return payload
+			}
+
+			var pubBytes []byte
+			var sig []byte
 
 			switch tt.algorithm {
-			case v1.PublicKeyDetails_PKIX_ED25519:
+			case pb.PublicKeyCredential_ED25519:
 				pub, priv, err := ed25519.GenerateKey(rand.Reader)
 				require.NoError(t, err)
 
-				pubBytes, err = x509.MarshalPKIXPublicKey(pub)
-				require.NoError(t, err)
-
-				sig = ed25519.Sign(priv, payload)
-			case v1.PublicKeyDetails_ML_DSA_44:
+				pubBytes = []byte(pub)
+				sig = ed25519.Sign(priv, buildPayload(pubBytes))
+			case pb.PublicKeyCredential_ML_DSA_44:
 				priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
 				require.NoError(t, err)
 
-				pubBytes, err = x509.MarshalPKIXPublicKey(priv.PublicKey())
-				require.NoError(t, err)
-
-				sig, err = priv.Sign(nil, payload, nil)
+				pubBytes = priv.PublicKey().Bytes()
+				sig, err = priv.Sign(nil, buildPayload(pubBytes), nil)
 				require.NoError(t, err)
 			}
 
 			req := &pb.IdentityRequestV001{
 				Credential: &pb.IdentityRequestV001_PublicKey{
 					PublicKey: &pb.PublicKeyCredential{
+						Algorithm: tt.algorithm,
 						PublicKey: pubBytes,
 						Signature: sig,
 						Context:   contextVal[:],
@@ -227,7 +229,7 @@ func testIdentityReadWrite(t *testing.T, config backendConfig) {
 			noteVerifiers := []signednote.Verifier{noteVerifier, witnessNoteVerifier}
 			expectedExtraData := fmt.Appendf(nil, "%s:%s", identity_v1.ContextKeyName, hex.EncodeToString(contextVal[:]))
 
-			leafHash, err := identity_v1.ToEntryHash(pubBytes, sig, req.Message, contextVal[:])
+			leafHash, err := identity_v1.ToEntryHash(tt.algorithm, pubBytes, sig, req.Message, contextVal[:])
 			require.NoError(t, err)
 
 			pr, _ := verifyIdentityProof(t, respBody, leafHash, expectedExtraData, noteVerifiers)

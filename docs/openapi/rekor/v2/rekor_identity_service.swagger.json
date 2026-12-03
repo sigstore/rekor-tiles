@@ -64,6 +64,16 @@
     }
   },
   "definitions": {
+    "PublicKeyCredentialAlgorithm": {
+      "type": "string",
+      "enum": [
+        "ALGORITHM_UNSPECIFIED",
+        "ED25519",
+        "ML_DSA_44"
+      ],
+      "default": "ALGORITHM_UNSPECIFIED",
+      "description": " - ED25519: Ed25519 raw 32-byte public key and 64-byte signature (RFC 8032 Section 5.1.2).\n - ML_DSA_44: ML-DSA-44 raw 1,312-byte public key and 2,420-byte signature (FIPS 204)."
+    },
     "apiHttpBody": {
       "type": "object",
       "properties": {
@@ -155,12 +165,16 @@
         "publicKey": {
           "type": "string",
           "format": "byte",
-          "description": "The public key used to verify the signature.\nMUST be an Ed25519 public key (SPKI DER-encoded) or an ML-DSA-44 public key (SPKI DER-encoded)."
+          "description": "The raw public key bytes used to verify the signature, encoded as defined by algorithm\n(32-byte raw Ed25519 public key per RFC 8032 Section 5.1.2, or 1,312-byte raw ML-DSA-44\npublic key per FIPS 204)."
+        },
+        "algorithm": {
+          "$ref": "#/definitions/PublicKeyCredentialAlgorithm",
+          "description": "The signature algorithm and key/receipt encoding."
         },
         "signature": {
           "type": "string",
           "format": "byte",
-          "description": "The signature computed over the specification identifier, checksum, and context strings,\nas defined by the c2sp.org/identity-transparency specification."
+          "description": "The raw signature computed over the specification identifier and leaf prefix,\nas defined by the c2sp.org/identity-transparency specification."
         },
         "context": {
           "type": "string",
@@ -170,6 +184,7 @@
       },
       "required": [
         "publicKey",
+        "algorithm",
         "signature"
       ]
     }
