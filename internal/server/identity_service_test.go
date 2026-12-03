@@ -21,7 +21,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -135,13 +134,12 @@ func TestCreateIdentityEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pubBytes, err := x509.MarshalPKIXPublicKey(pub)
-	if err != nil {
-		t.Fatal(err)
-	}
+	rawPub := []byte(pub)
+	leafOwnerHash := sha256.Sum256(rawPub)
 
 	msgHash := sha256.Sum256([]byte("hello world"))
-	payload := []byte("c2sp.org/identity-transparency/v1\x00")
+	payload := append([]byte(identity_v1.SpecDomainSeparator), 0x00, identity_v1.LeafVersion, identity_v1.ReceiptTypeEd25519)
+	payload = append(payload, leafOwnerHash[:]...)
 	msgDoubleHash := sha256.Sum256(msgHash[:])
 	payload = append(payload, msgDoubleHash[:]...)
 	sig := ed25519.Sign(priv, payload)
@@ -164,21 +162,13 @@ func TestCreateIdentityEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rsaPubBytes, err := x509.MarshalPKIXPublicKey(&rsaPriv.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	oidcCfg, oidcTok, oidcIssuerURL := setupMockOIDC(t)
 
 	validReq := &pb.IdentityRequestV001{
 		Credential: &pb.IdentityRequestV001_PublicKey{
 			PublicKey: &pb.PublicKeyCredential{
-				PublicKey: pubBytes,
+				Algorithm: pb.PublicKeyCredential_ED25519,
+				PublicKey: rawPub,
 				Signature: sig,
 			},
 		},
@@ -216,7 +206,8 @@ func TestCreateIdentityEntry(t *testing.T) {
 			req: &pb.IdentityRequestV001{
 				Credential: &pb.IdentityRequestV001_PublicKey{
 					PublicKey: &pb.PublicKeyCredential{
-						PublicKey: pubBytes,
+						Algorithm: pb.PublicKeyCredential_ED25519,
+						PublicKey: rawPub,
 						Signature: contextSig,
 						Context:   contextVal[:],
 					},
@@ -268,7 +259,8 @@ func TestCreateIdentityEntry(t *testing.T) {
 			req: &pb.IdentityRequestV001{
 				Credential: &pb.IdentityRequestV001_PublicKey{
 					PublicKey: &pb.PublicKeyCredential{
-						PublicKey: pubBytes,
+						Algorithm: pb.PublicKeyCredential_ED25519,
+						PublicKey: rawPub,
 						Signature: sig,
 					},
 				},
@@ -289,11 +281,12 @@ func TestCreateIdentityEntry(t *testing.T) {
 			expectedCode: codes.InvalidArgument,
 		},
 		{
-			name: "unsupported algorithm with defaultAlgReg",
+			name: "unspecified algorithm",
 			req: &pb.IdentityRequestV001{
 				Credential: &pb.IdentityRequestV001_PublicKey{
 					PublicKey: &pb.PublicKeyCredential{
-						PublicKey: rsaPubBytes,
+						Algorithm: pb.PublicKeyCredential_ALGORITHM_UNSPECIFIED,
+						PublicKey: rawPub,
 						Signature: sig,
 					},
 				},
@@ -385,8 +378,8 @@ func TestCreateIdentityEntry(t *testing.T) {
 			ctx := grpc.NewContextWithServerTransportStream(context.Background(), stream)
 			gotBody, gotErr := server.CreateEntry(ctx, test.req)
 			if test.expectError == nil {
-				assert.NoError(t, gotErr)
-				assert.NotNil(t, gotBody)
+				require.NoError(t, gotErr)
+				require.NotNil(t, gotBody)
 				assert.Equal(t, "text/plain", gotBody.ContentType)
 
 				if test.isDup {
@@ -401,15 +394,15 @@ func TestCreateIdentityEntry(t *testing.T) {
 				}
 
 				var p proof.TLogProof
-				assert.NoError(t, p.Unmarshal(gotBody.Data))
+				require.NoError(t, p.Unmarshal(gotBody.Data))
 				assert.Equal(t, uint64(1), p.Index)
-				assert.Len(t, p.Hashes, 1)
+				require.Len(t, p.Hashes, 1)
 				assert.Equal(t, proofHash, p.Hashes[0][:])
 				assert.Equal(t, []byte("checkpoint\n"), p.Checkpoint)
 				assert.Equal(t, test.expectedExtraData, p.ExtraData)
 			} else {
 				s, ok := status.FromError(gotErr)
-				assert.True(t, ok)
+				require.True(t, ok)
 				assert.Equal(t, test.expectedCode, s.Code())
 				assert.ErrorContains(t, gotErr, test.expectError.Error())
 			}

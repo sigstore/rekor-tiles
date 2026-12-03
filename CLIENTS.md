@@ -15,7 +15,7 @@ or create their own client.
 Rekor v2 provides two server modes:
 * `serve` (`dev.sigstore.rekor.v2.Rekor`): The standard Rekor v2 transparency log service (`hashedrekord` entries).
 <!-- TODO: Replace with https://c2sp.org/identity-transparency once https://github.com/C2SP/C2SP/pull/244 is merged -->
-* `serve-identity` (`dev.sigstore.rekor.v2.IdentityRekor`): **Unstable/experimental** [identity transparency log](https://github.com/C2SP/C2SP/pull/244) service (`c2sp.org/identity-transparency/v1`), accepting public key (`Ed25519`, `ML-DSA-44`) and OIDC credentials.
+* `serve-identity` (`dev.sigstore.rekor.v2.IdentityRekor`): **Unstable/experimental** [identity transparency log](https://github.com/C2SP/C2SP/pull/244) service (`c2sp.org/identity-transparency`), accepting public key (`Ed25519`, `ML-DSA-44`) and OIDC credentials.
 
 Both services implement one write API, `POST /api/v2/log/entries`.
 
@@ -105,8 +105,9 @@ When running in `serve-identity` mode (`IdentityRekor` service), `POST /api/v2/l
 {
     "message": "<base64 32-byte SHA-256 digest of artifact>",
     "publicKey": {
-        "publicKey": "<base64 SPKI DER-encoded Ed25519 or ML-DSA-44 public key>",
-        "signature": "<base64 signature over c2sp.org/identity-transparency/v1 payload>",
+        "publicKey": "<base64 raw Ed25519 (32B) or ML-DSA-44 (1,312B) public key>",
+        "algorithm": "ED25519", // or "ML_DSA_44"
+        "signature": "<base64 signature over c2sp.org/identity-transparency payload>",
         // Optional 32-byte SHA-256 context digest
         "context": "<base64 32-byte SHA-256 digest>"
     }
@@ -122,7 +123,7 @@ When running in `serve-identity` mode (`IdentityRekor` service), `POST /api/v2/l
 ```
 
 <!-- TODO: Replace with https://c2sp.org/identity-transparency once https://github.com/C2SP/C2SP/pull/244 is merged -->
-Instead of a `TransparencyLogEntry` JSON object, `serve-identity` returns a C2SP [`tlog-proof`](https://github.com/C2SP/C2SP/blob/main/tlog-proof.md) (`c2sp.org/tlog-proof@v1`), with HTTP `201 Created` for new entries and HTTP `200 OK` (with a freshly computed proof for the existing index against the latest checkpoint; gRPC returns `OK` for both) if the entry was already logged. If context or OIDC claims are present, the `extra` line in the proof contains base64-encoded `key:base64(value)` lines (sorted by key). Entries in the tile log are binary [`c2sp.org/identity-transparency/v1`](https://github.com/C2SP/C2SP/pull/244) leaves rather than JSON `canonicalized_body` objects.
+Instead of a `TransparencyLogEntry` JSON object, `serve-identity` returns a C2SP [`tlog-proof`](https://github.com/C2SP/C2SP/blob/main/tlog-proof.md) (`c2sp.org/tlog-proof@v1`), with HTTP `201 Created` for new entries and HTTP `200 OK` (with a freshly computed proof for the existing index against the latest checkpoint; gRPC returns `OK` for both) if the entry was already logged. If context or OIDC claims are present, the `extra` line in the proof contains base64-encoded `key:value` lines (sorted by key; `context:<hex>` for public key context digests). Entries in the tile log are binary [`c2sp.org/identity-transparency`](https://github.com/C2SP/C2SP/pull/244) leaves rather than JSON `canonicalized_body` objects.
 
 ### Entry Type for `serve`
 
@@ -168,7 +169,7 @@ public key, dropping support for PGP, minisign, pkcs7, SSH and TUF. By default, 
 * `PKIX_ED25519_PH`
 
 With `serve-identity` (`IdentityRequestV001`), Rekor v2 supports:
-* Public key credentials (`Ed25519` and `ML-DSA-44` SPKI DER-encoded public keys)
+* Public key credentials (raw 32-byte `Ed25519` or 1,312-byte `ML-DSA-44` public keys selected via `algorithm`)
 * OIDC credentials (JWTs verified in the same way they're verified by the code signing CA). Currently, ML-DSA signed JWTs are not supported, though this will be implemented soon.
 
 Additional verifiers may be added in the future, but this will also require
@@ -589,7 +590,7 @@ Parse the entry (i.e. canonicalized body) with `cat rekor_response | jq -r .cano
 }
 ```
 
-### Identity Log (`c2sp.org/identity-transparency/v1`)
+### Identity Log (`c2sp.org/identity-transparency`)
 
 To test the identity transparency log (`serve-identity`), spin up the identity service with `fakeoidc`:
 
@@ -608,11 +609,13 @@ cat artifact | openssl dgst -binary -sha256 > artifact_dgst
 
 _Note: The public instance does not support Ed25519 keys as credentials_
 
-Generate an `Ed25519` key pair and sign the `c2sp.org/identity-transparency/v1` leaf payload (`"c2sp.org/identity-transparency/v1\x00" || SHA256(message)`):
+Generate an `Ed25519` key pair, extract the 32-byte raw public key, and sign the `c2sp.org/identity-transparency` payload (`"c2sp.org/identity-transparency\x00" || 0x01 || 0x01 || SHA256(raw_pub) || SHA256(message)`):
 
 ```bash
 openssl genpkey -algorithm ED25519 -out ed25519_private.pem && openssl pkey -in ed25519_private.pem -pubout -out ed25519_public.pem
-printf "c2sp.org/identity-transparency/v1\0" > sig_payload
+openssl pkey -pubin -in ed25519_public.pem -outform DER | tail -c 32 > ed25519_public.raw
+printf 'c2sp.org/identity-transparency\000\001\001' > sig_payload
+cat ed25519_public.raw | openssl dgst -binary -sha256 >> sig_payload
 cat artifact_dgst | openssl dgst -binary -sha256 >> sig_payload
 openssl pkeyutl -sign -inkey ed25519_private.pem -rawin -in sig_payload -out artifact.sig
 openssl pkeyutl -verify -pubin -inkey ed25519_public.pem -rawin -in sig_payload -sigfile artifact.sig # Should return Signature Verified Successfully
@@ -623,16 +626,18 @@ Post an entry:
 ```bash
 curl -H "Content-Type: application/json" -X POST \
   http://localhost:3006/api/v2/log/entries -o rekor_response \
-  -d "{ \"message\": \"$(cat artifact_dgst | base64 | tr -d '\n')\", \"publicKey\": { \"publicKey\": \"$(openssl pkey -pubin -in ed25519_public.pem -outform DER | base64 | tr -d '\n')\", \"signature\": \"$(cat artifact.sig | base64 | tr -d '\n')\" } }"
+  -d "{ \"message\": \"$(cat artifact_dgst | base64 | tr -d '\n')\", \"publicKey\": { \"algorithm\": \"ED25519\", \"publicKey\": \"$(cat ed25519_public.raw | base64 | tr -d '\n')\", \"signature\": \"$(cat artifact.sig | base64 | tr -d '\n')\" } }"
 ```
 
 #### With an ML-DSA-44 public key
 
-Generate an `ML-DSA-44` key pair (requires OpenSSL 3.5+) and sign the `c2sp.org/identity-transparency/v1` leaf payload (`"c2sp.org/identity-transparency/v1\x00" || SHA256(message)`):
+Generate an `ML-DSA-44` key pair (requires OpenSSL 3.5+), extract the 1,312-byte raw public key, and sign the `c2sp.org/identity-transparency` payload (`"c2sp.org/identity-transparency\x00" || 0x01 || 0x02 || SHA256(raw_pub) || SHA256(message)`):
 
 ```bash
 openssl genpkey -algorithm ML-DSA-44 -out mldsa44_private.pem && openssl pkey -in mldsa44_private.pem -pubout -out mldsa44_public.pem
-printf "c2sp.org/identity-transparency/v1\0" > sig_payload
+openssl pkey -pubin -in mldsa44_public.pem -outform DER | tail -c 1312 > mldsa44_public.raw
+printf 'c2sp.org/identity-transparency\000\001\002' > sig_payload
+cat mldsa44_public.raw | openssl dgst -binary -sha256 >> sig_payload
 cat artifact_dgst | openssl dgst -binary -sha256 >> sig_payload
 openssl pkeyutl -sign -inkey mldsa44_private.pem -rawin -in sig_payload -out artifact.sig
 openssl pkeyutl -verify -pubin -inkey mldsa44_public.pem -rawin -in sig_payload -sigfile artifact.sig # Should return Signature Verified Successfully
@@ -643,7 +648,7 @@ Post an entry:
 ```bash
 curl -H "Content-Type: application/json" -X POST \
   http://localhost:3006/api/v2/log/entries -o rekor_response \
-  -d "{ \"message\": \"$(cat artifact_dgst | base64 | tr -d '\n')\", \"publicKey\": { \"publicKey\": \"$(openssl pkey -pubin -in mldsa44_public.pem -outform DER | base64 | tr -d '\n')\", \"signature\": \"$(cat artifact.sig | base64 | tr -d '\n')\" } }"
+  -d "{ \"message\": \"$(cat artifact_dgst | base64 | tr -d '\n')\", \"publicKey\": { \"algorithm\": \"ML_DSA_44\", \"publicKey\": \"$(cat mldsa44_public.raw | base64 | tr -d '\n')\", \"signature\": \"$(cat artifact.sig | base64 | tr -d '\n')\" } }"
 ```
 
 #### With an OIDC token
@@ -663,7 +668,7 @@ View the C2SP `tlog-proof` response with `cat rekor_response`. Example:
 
 ```text
 c2sp.org/tlog-proof@v1
-extra aWRlbnRpdHk6Wm05dlFHSmhjaTVqYjI0PQppc3N1ZXI6YUhSMGNEb3ZMMlpoYTJWdmFXUmpPamd3T0RBPQpzdWJqZWN0OlptOXZRR0poY2k1amIyMD0=
+extra aWRlbnRpdHk6Zm9vQGJhci5jb20KaXNzdWVyOmh0dHA6Ly9mYWtlb2lkYzo4MDgwCnN1YmplY3Q6Zm9vQGJhci5jb20=
 index 0
 
 rekor-local
@@ -673,7 +678,7 @@ rekor-local
 — rekor-local 2AtE...
 ```
 
-If an `extra` line is present (for OIDC claims or `context`), decode the `key:base64(value)` lines with:
+If an `extra` line is present (for OIDC claims or `context`), decode the `key:value` lines (`context:<hex>` for public key context digests) with:
 
 ```bash
 grep '^extra ' rekor_response | cut -d' ' -f2 | base64 -d
@@ -716,7 +721,7 @@ grpcurl -plaintext localhost:3007 list dev.sigstore.rekor.v2.IdentityRekor
 Post an entry:
 
 ```bash
-grpcurl -d "{ \"message\": \"$(cat artifact_dgst | base64 | tr -d '\n')\", \"public_key\": { \"public_key\": \"$(openssl pkey -pubin -in ed25519_public.pem -outform DER | base64 | tr -d '\n')\", \"signature\": \"$(cat artifact.sig | base64 | tr -d '\n')\" } }" -plaintext localhost:3007 dev.sigstore.rekor.v2.IdentityRekor.CreateEntry > rekor_response
+grpcurl -d "{ \"message\": \"$(cat artifact_dgst | base64 | tr -d '\n')\", \"public_key\": { \"public_key\": \"$(cat ed25519_public.raw | base64 | tr -d '\n')\", \"algorithm\": \"ED25519\", \"signature\": \"$(cat artifact.sig | base64 | tr -d '\n')\" } }" -plaintext localhost:3007 dev.sigstore.rekor.v2.IdentityRekor.CreateEntry > rekor_response
 ```
 
 Decode the `google.api.HttpBody` response with `cat rekor_response | jq -r .data | base64 -d`.
