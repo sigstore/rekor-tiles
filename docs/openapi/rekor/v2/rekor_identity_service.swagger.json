@@ -173,12 +173,12 @@
         "signature": {
           "type": "string",
           "format": "byte",
-          "description": "The raw signature computed over the specification identifier and leaf prefix,\nas defined by the c2sp.org/identity-transparency specification."
+          "description": "The raw signature computed over the specification identifier and leaf prefix,\nas defined by the c2sp.org/idleaf-tlog specification."
         },
         "context": {
           "type": "string",
           "format": "byte",
-          "description": "Optional context value to record alongside the message. Must be a SHA-256 digest.\nMust be signed as defined by the c2sp.org/identity-transparency specification."
+          "description": "Optional context value to record alongside the message. Must be a SHA-256 digest.\nMust be signed as defined by the c2sp.org/idleaf-tlog specification."
         }
       },
       "required": [

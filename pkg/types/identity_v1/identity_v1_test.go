@@ -37,10 +37,10 @@ import (
 func generateTestPayload(receiptType byte, rawPubKey []byte) (msgHash [sha256.Size]byte, contextHash [sha256.Size]byte, payload []byte) {
 	msgHash = sha256.Sum256([]byte("test message"))
 	contextHash = sha256.Sum256([]byte("val1"))
-	leafOwnerHash := sha256.Sum256(rawPubKey)
+	leafOwnerHash := sha256.Sum256(append([]byte{receiptType}, rawPubKey...))
 
 	payload = []byte(SpecDomainSeparator)
-	payload = append(payload, 0x00, LeafVersion, receiptType)
+	payload = append(payload, 0x00, LeafVersion)
 	payload = append(payload, leafOwnerHash[:]...)
 
 	msgDoubleHash := sha256.Sum256(msgHash[:])
@@ -84,26 +84,25 @@ func TestToLogEntry(t *testing.T) {
 
 	leafBytes, extraData, err := ToLogEntry(context.Background(), req, algReg, nil)
 	require.NoError(t, err)
-	require.Len(t, leafBytes, 2+5*sha256.Size)
+	require.Len(t, leafBytes, 1+5*sha256.Size)
 	assert.Equal(t, LeafVersion, leafBytes[0])
-	assert.Equal(t, ReceiptTypeMLDSA44, leafBytes[1])
 	assert.Equal(t, fmt.Appendf(nil, "%s:%s", ContextKeyName, hex.EncodeToString(req.GetPublicKey().GetContext())), extraData)
 
-	leafOwnerHash := sha256.Sum256(req.GetPublicKey().GetPublicKey())
-	assert.Equal(t, leafOwnerHash[:], leafBytes[2:34]) // H(raw ML-DSA-44 pubkey)
+	leafOwnerHash := sha256.Sum256(append([]byte{ReceiptTypeMLDSA44}, req.GetPublicKey().GetPublicKey()...))
+	assert.Equal(t, leafOwnerHash[:], leafBytes[1:33]) // H(0x06 || raw ML-DSA-44 pubkey)
 
 	msgHash := sha256.Sum256(req.GetMessage())
-	assert.Equal(t, msgHash[:], leafBytes[34:66]) // H(H(data))
+	assert.Equal(t, msgHash[:], leafBytes[33:65]) // H(H(data))
 
 	k1 := sha256.Sum256([]byte(ContextKeyName))
 	kDoubleHash := sha256.Sum256(k1[:])
-	assert.Equal(t, kDoubleHash[:], leafBytes[66:98]) // H(H("context"))
+	assert.Equal(t, kDoubleHash[:], leafBytes[65:97]) // H(H("context"))
 
 	vDoubleHash := sha256.Sum256(req.GetPublicKey().GetContext())
-	assert.Equal(t, vDoubleHash[:], leafBytes[98:130]) // H(H(contextVal))
+	assert.Equal(t, vDoubleHash[:], leafBytes[97:129]) // H(H(contextVal))
 
 	sigHash := sha256.Sum256(req.GetPublicKey().GetSignature())
-	assert.Equal(t, sigHash[:], leafBytes[130:162]) // H(signature)
+	assert.Equal(t, sigHash[:], leafBytes[129:161]) // H(signature)
 }
 
 func TestToLogEntry_NoContext(t *testing.T) {
@@ -111,11 +110,11 @@ func TestToLogEntry_NoContext(t *testing.T) {
 	require.NoError(t, err)
 
 	rawPub := priv.PublicKey().Bytes()
-	leafOwnerHash := sha256.Sum256(rawPub)
+	leafOwnerHash := sha256.Sum256(append([]byte{ReceiptTypeMLDSA44}, rawPub...))
 	msgHash := sha256.Sum256([]byte("test message"))
 	msgDoubleHash := sha256.Sum256(msgHash[:])
 
-	payload := append([]byte(SpecDomainSeparator), 0x00, LeafVersion, ReceiptTypeMLDSA44)
+	payload := append([]byte(SpecDomainSeparator), 0x00, LeafVersion)
 	payload = append(payload, leafOwnerHash[:]...)
 	payload = append(payload, msgDoubleHash[:]...)
 	sig, err := priv.Sign(nil, payload, nil)
@@ -138,14 +137,13 @@ func TestToLogEntry_NoContext(t *testing.T) {
 	leafBytes, extraData, err := ToLogEntry(context.Background(), req, algReg, nil)
 	require.NoError(t, err)
 	assert.Nil(t, extraData)
-	require.Len(t, leafBytes, 2+3*sha256.Size)
+	require.Len(t, leafBytes, 1+3*sha256.Size)
 	assert.Equal(t, LeafVersion, leafBytes[0])
-	assert.Equal(t, ReceiptTypeMLDSA44, leafBytes[1])
-	assert.Equal(t, leafOwnerHash[:], leafBytes[2:34])
-	assert.Equal(t, msgDoubleHash[:], leafBytes[34:66])
+	assert.Equal(t, leafOwnerHash[:], leafBytes[1:33])
+	assert.Equal(t, msgDoubleHash[:], leafBytes[33:65])
 
 	sigHash := sha256.Sum256(sig)
-	assert.Equal(t, sigHash[:], leafBytes[66:98])
+	assert.Equal(t, sigHash[:], leafBytes[65:97])
 }
 
 func TestToLogEntry_NilAlgorithmRegistry(t *testing.T) {
@@ -224,9 +222,9 @@ func TestToLogEntry_SignatureBinding(t *testing.T) {
 
 	t.Run("legacy domain separator rejected", func(t *testing.T) {
 		msgHash := sha256.Sum256([]byte("test message"))
-		msgDoubleHash := sha256.Sum256(msgHash[:])
-		legacyPayload := append([]byte("c2sp.org/identity-transparency/v1"), 0x00)
-		legacyPayload = append(legacyPayload, msgDoubleHash[:]...)
+		leafPrefix := computeLeafPrefix(ReceiptTypeMLDSA44, rawPub, msgHash[:], nil)
+		legacyPayload := append([]byte("c2sp.org/identity-transparency"), 0x00)
+		legacyPayload = append(legacyPayload, leafPrefix...)
 		sig, err := priv.Sign(nil, legacyPayload, nil)
 		require.NoError(t, err)
 		req := &pb.IdentityRequestV001{
@@ -444,27 +442,28 @@ func TestToEntryHash(t *testing.T) {
 }
 
 // TestKnownAnswerVectors checks deterministic ML-DSA-44 and OIDC leaf bytes and
-// RFC 6962 entry hashes against independently computed C2SP/C2SP#244 vectors.
+// RFC 6962 entry hashes against independently computed c2sp.org/idleaf-tlog vectors.
 func TestKnownAnswerVectors(t *testing.T) {
 	algReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
 	require.NoError(t, err)
 
-	msgHash := sha256.Sum256([]byte("c2sp-identity-transparency-kat-message"))
+	msgHash := sha256.Sum256([]byte("c2sp-idleaf-tlog-kat-message"))
 
 	t.Run("ML-DSA-44", func(t *testing.T) {
 		seed := bytes.Repeat([]byte{0x42}, mldsa.PrivateKeySize)
 		priv, err := mldsa.NewPrivateKey(mldsa.MLDSA44(), seed)
 		require.NoError(t, err)
 		rawPub := priv.PublicKey().Bytes()
-		pubHash := sha256.Sum256(rawPub)
-		require.Equal(t, "19506c63f504c175013cf1b459397bbbc2ce6a3fd841bab68b3898f6f2fddc2f", hex.EncodeToString(pubHash[:]))
+		ownerHash := sha256.Sum256(append([]byte{ReceiptTypeMLDSA44}, rawPub...))
+		require.Equal(t, "8a28d0c302b0f890f222fcae0112a980456f5dfc407c7b98ce4fcb301fe40224", hex.EncodeToString(ownerHash[:]))
 
-		ctxHash := sha256.Sum256([]byte("c2sp-identity-transparency-kat-context"))
+		ctxHash := sha256.Sum256([]byte("c2sp-idleaf-tlog-kat-context"))
 		expectedPrefix, err := hex.DecodeString(
-			"010219506c63f504c175013cf1b459397bbbc2ce6a3fd841bab68b3898f6f2fddc2f" +
-				"09ec6135dc86bcc939d8933d5a2ea0587a149d00a02da178a47519f221551902" +
+			"01" +
+				"8a28d0c302b0f890f222fcae0112a980456f5dfc407c7b98ce4fcb301fe40224" +
+				"add1414dad2b54c99fe2f92d70ad222b495a13a7177bd452da1f3076f4970439" +
 				"b91ddd26f104c7b05ddf760898219215fc2bd0a37374aeed6723cc98deddf3e5" +
-				"dd19b8ab25f80ab2a5c64f81507227622ff9aa932b148d6b85f90c10942e4991",
+				"9e40e924521ccd9e6720972a292bd35858aa0a4c7b9e598a34bd9055d7867ed7",
 		)
 		require.NoError(t, err)
 		payload := append([]byte(SpecDomainSeparator), 0x00)
@@ -472,7 +471,7 @@ func TestKnownAnswerVectors(t *testing.T) {
 		sig, err := priv.SignDeterministic(payload, nil)
 		require.NoError(t, err)
 		sigHash := sha256.Sum256(sig)
-		require.Equal(t, "4974e36d8e122fcd3d48f093e63fa25e463b74e61e33db169f3e39a598c37db8", hex.EncodeToString(sigHash[:]))
+		require.Equal(t, "46e4742b1f2a45d74cd69bb9b70cf72b53ca557e456b42eeacca44b5f071dec9", hex.EncodeToString(sigHash[:]))
 
 		cred := &pb.PublicKeyCredential{
 			Algorithm: pb.PublicKeyCredential_ML_DSA_44,
@@ -488,17 +487,18 @@ func TestKnownAnswerVectors(t *testing.T) {
 		leafBytes, _, err := ToLogEntry(context.Background(), req, algReg, nil)
 		require.NoError(t, err)
 		assert.Equal(t,
-			"010219506c63f504c175013cf1b459397bbbc2ce6a3fd841bab68b3898f6f2fddc2f"+
-				"09ec6135dc86bcc939d8933d5a2ea0587a149d00a02da178a47519f221551902"+
+			"01"+
+				"8a28d0c302b0f890f222fcae0112a980456f5dfc407c7b98ce4fcb301fe40224"+
+				"add1414dad2b54c99fe2f92d70ad222b495a13a7177bd452da1f3076f4970439"+
 				"b91ddd26f104c7b05ddf760898219215fc2bd0a37374aeed6723cc98deddf3e5"+
-				"dd19b8ab25f80ab2a5c64f81507227622ff9aa932b148d6b85f90c10942e4991"+
-				"4974e36d8e122fcd3d48f093e63fa25e463b74e61e33db169f3e39a598c37db8",
+				"9e40e924521ccd9e6720972a292bd35858aa0a4c7b9e598a34bd9055d7867ed7"+
+				"46e4742b1f2a45d74cd69bb9b70cf72b53ca557e456b42eeacca44b5f071dec9",
 			hex.EncodeToString(leafBytes),
 		)
 
 		entryHash, err := ToEntryHash(msgHash[:], cred)
 		require.NoError(t, err)
-		assert.Equal(t, "6992612ec311b1ac796a7e797f8a647c4b539034d84e22e2c0fed5a6c1db8e30", hex.EncodeToString(entryHash))
+		assert.Equal(t, "8664cdce5548f53baf0acd1e1b47f362699c73d864cffa69266b5b6cb7b535b1", hex.EncodeToString(entryHash))
 	})
 
 	t.Run("OIDC", func(t *testing.T) {
@@ -510,21 +510,22 @@ func TestKnownAnswerVectors(t *testing.T) {
 
 		leafBytes := computeOIDCLeaf(msgHash[:], claims["issuer"], claims)
 		assert.Equal(t,
-			"0100605ec2f11533f3f2274ec7d304db418b49f991bba3c7d27b1d2a1e4e1575"+
-				"c67809ec6135dc86bcc939d8933d5a2ea0587a149d00a02da178a47519f22155"+
-				"1902513b86615d7fe8bbfc673b4e95887b10bae168c05a5c4c56ad1817e51d4e"+
-				"32192cef309e603b6b51b921f952436aaa583997c40051a021260c4f5e34f39e"+
-				"1b5c56cc7de0fa89cfd77c7ca4b58d1bb05a637ebf40c26bfc816ee7687ae780"+
-				"f331645ccc1c848c02535112271151137024a3d92a7a25657b5e8d5598182a92"+
-				"6c0be5eee10201a3e7b34a84bd269deb57c70c5b5cf691414641ff794d35dbc7"+
-				"514a5eaa9f470426de234ad4ce15ab77cf84c12e504100c928161aaab4c586f7"+
-				"de30e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+			"01"+
+				"76dfa4b574c0ff564422e6a4abe2b7518193538152967d19652983cfde0e0b0e"+
+				"add1414dad2b54c99fe2f92d70ad222b495a13a7177bd452da1f3076f4970439"+
+				"513b86615d7fe8bbfc673b4e95887b10bae168c05a5c4c56ad1817e51d4e3219"+
+				"2cef309e603b6b51b921f952436aaa583997c40051a021260c4f5e34f39e1b5c"+
+				"56cc7de0fa89cfd77c7ca4b58d1bb05a637ebf40c26bfc816ee7687ae780f331"+
+				"645ccc1c848c02535112271151137024a3d92a7a25657b5e8d5598182a926c0b"+
+				"e5eee10201a3e7b34a84bd269deb57c70c5b5cf691414641ff794d35dbc7514a"+
+				"5eaa9f470426de234ad4ce15ab77cf84c12e504100c928161aaab4c586f7de30"+
+				"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
 			hex.EncodeToString(leafBytes),
 		)
 
 		entryHash, err := ToOIDCEntryHash(msgHash[:], claims)
 		require.NoError(t, err)
-		assert.Equal(t, "12661ddfc954ca5b8c33f5257e4028eb02b6ce4e28e333673c43c55d69a73bc2", hex.EncodeToString(entryHash))
+		assert.Equal(t, "0df0da8f5106638dd0a9e466583307aad056633f2cc13e04e2c5e9b0e4e796b2", hex.EncodeToString(entryHash))
 	})
 }
 
@@ -609,18 +610,17 @@ func TestToLogEntry_OidcValid(t *testing.T) {
 	assert.Equal(t, fmt.Appendf(nil, "identity:foo@example.com\nissuer:%s\nsubject:test-sub", m.server.URL), extraData)
 
 	// Expected leaf layout:
-	// 1B version (0x01) + 1B ReceiptType (0x00) + 32B SHA256(issuer) + 32B SHA256(msgHash) +
+	// 1B version (0x01) + 32B SHA256(0x00 || issuer) + 32B SHA256(msgHash) +
 	// 3 * 64B sorted (SHA256(SHA256(name)) || SHA256(SHA256(val))) + 32B SHA256("")
-	expectedLen := 2 + 32 + 32 + len(expectedClaims)*64 + 32
+	expectedLen := 1 + 32 + 32 + len(expectedClaims)*64 + 32
 	require.Len(t, leafBytes, expectedLen)
 	assert.Equal(t, LeafVersion, leafBytes[0])
-	assert.Equal(t, ReceiptTypeNull, leafBytes[1])
 
-	expectedOwnerHash := sha256.Sum256([]byte(m.server.URL))
-	assert.Equal(t, expectedOwnerHash[:], leafBytes[2:34])
+	expectedOwnerHash := sha256.Sum256(append([]byte{ReceiptTypeNull}, m.server.URL...))
+	assert.Equal(t, expectedOwnerHash[:], leafBytes[1:33])
 
 	expectedMsgDoubleHash := sha256.Sum256(msgHash[:])
-	assert.Equal(t, expectedMsgDoubleHash[:], leafBytes[34:66])
+	assert.Equal(t, expectedMsgDoubleHash[:], leafBytes[33:65])
 
 	type nvHash struct {
 		n [32]byte
@@ -638,7 +638,7 @@ func TestToLogEntry_OidcValid(t *testing.T) {
 	slices.SortFunc(expectedPairs, func(a, b nvHash) int {
 		return bytes.Compare(a.n[:], b.n[:])
 	})
-	offset := 66
+	offset := 65
 	for _, p := range expectedPairs {
 		assert.Equal(t, p.n[:], leafBytes[offset:offset+32])
 		assert.Equal(t, p.v[:], leafBytes[offset+32:offset+64])

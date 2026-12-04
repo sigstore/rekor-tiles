@@ -91,10 +91,10 @@ type PublicKeyCredential struct {
 	// The signature algorithm and key/receipt encoding.
 	Algorithm PublicKeyCredential_Algorithm `protobuf:"varint,2,opt,name=algorithm,proto3,enum=dev.sigstore.rekor.v2.PublicKeyCredential_Algorithm" json:"algorithm,omitempty"`
 	// The raw signature computed over the specification identifier and leaf prefix,
-	// as defined by the c2sp.org/identity-transparency specification.
+	// as defined by the c2sp.org/idleaf-tlog specification.
 	Signature []byte `protobuf:"bytes,3,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Optional context value to record alongside the message. Must be a SHA-256 digest.
-	// Must be signed as defined by the c2sp.org/identity-transparency specification.
+	// Must be signed as defined by the c2sp.org/idleaf-tlog specification.
 	Context       []byte `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

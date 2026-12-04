@@ -14,8 +14,8 @@ or create their own client.
 
 Rekor v2 provides two server modes:
 * `serve` (`dev.sigstore.rekor.v2.Rekor`): The standard Rekor v2 transparency log service (`hashedrekord` entries).
-<!-- TODO: Replace with https://c2sp.org/identity-transparency once https://github.com/C2SP/C2SP/pull/244 is merged -->
-* `serve-identity` (`dev.sigstore.rekor.v2.IdentityRekor`): **Unstable/experimental** [identity transparency log](https://github.com/C2SP/C2SP/pull/244) service (`c2sp.org/identity-transparency`), accepting public key (`ML-DSA-44`) and OIDC credentials.
+<!-- TODO: Replace with https://c2sp.org/idleaf-tlog once https://github.com/C2SP/C2SP/pull/244 is merged -->
+* `serve-identity` (`dev.sigstore.rekor.v2.IdentityRekor`): **Unstable/experimental** [identity transparency log](https://github.com/C2SP/C2SP/pull/244) service (`c2sp.org/idleaf-tlog`), accepting public key (`ML-DSA-44`) and OIDC credentials.
 
 Both services implement one write API, `POST /api/v2/log/entries`.
 
@@ -107,7 +107,7 @@ When running in `serve-identity` mode (`IdentityRekor` service), `POST /api/v2/l
     "publicKey": {
         "publicKey": "<base64 raw ML-DSA-44 (1,312B) public key>",
         "algorithm": "ML_DSA_44",
-        "signature": "<base64 signature over c2sp.org/identity-transparency payload>",
+        "signature": "<base64 signature over c2sp.org/idleaf-tlog payload>",
         // Optional 32-byte SHA-256 context digest
         "context": "<base64 32-byte SHA-256 digest>"
     }
@@ -122,8 +122,8 @@ When running in `serve-identity` mode (`IdentityRekor` service), `POST /api/v2/l
 }
 ```
 
-<!-- TODO: Replace with https://c2sp.org/identity-transparency once https://github.com/C2SP/C2SP/pull/244 is merged -->
-Instead of a `TransparencyLogEntry` JSON object, `serve-identity` returns a C2SP [`tlog-proof`](https://github.com/C2SP/C2SP/blob/main/tlog-proof.md) (`c2sp.org/tlog-proof@v1`), with HTTP `201 Created` for new entries and HTTP `200 OK` (with a freshly computed proof for the existing index against the latest checkpoint; gRPC returns `OK` for both) if the entry was already logged. If context or OIDC claims are present, the `extra` line in the proof contains base64-encoded `key:value` lines (sorted by key; `context:<hex>` for public key context digests). Entries in the tile log are binary [`c2sp.org/identity-transparency`](https://github.com/C2SP/C2SP/pull/244) leaves rather than JSON `canonicalized_body` objects.
+<!-- TODO: Replace with https://c2sp.org/idleaf-tlog once https://github.com/C2SP/C2SP/pull/244 is merged -->
+Instead of a `TransparencyLogEntry` JSON object, `serve-identity` returns a C2SP [`tlog-proof`](https://github.com/C2SP/C2SP/blob/main/tlog-proof.md) (`c2sp.org/tlog-proof@v1`), with HTTP `201 Created` for new entries and HTTP `200 OK` (with a freshly computed proof for the existing index against the latest checkpoint; gRPC returns `OK` for both) if the entry was already logged. If context or OIDC claims are present, the `extra` line in the proof contains base64-encoded `key:value` lines (sorted by key; `context:<hex>` for public key context digests). Entries in the tile log are binary [`c2sp.org/idleaf-tlog`](https://github.com/C2SP/C2SP/pull/244) leaves rather than JSON `canonicalized_body` objects.
 
 ### Entry Type for `serve`
 
@@ -590,7 +590,7 @@ Parse the entry (i.e. canonicalized body) with `cat rekor_response | jq -r .cano
 }
 ```
 
-### Identity Log (`c2sp.org/identity-transparency`)
+### Identity Log (`c2sp.org/idleaf-tlog`)
 
 To test the identity transparency log (`serve-identity`), spin up the identity service with `fakeoidc`:
 
@@ -607,13 +607,13 @@ cat artifact | openssl dgst -binary -sha256 > artifact_dgst
 
 #### With an ML-DSA-44 public key
 
-Generate an `ML-DSA-44` key pair (requires OpenSSL 3.5+), extract the 1,312-byte raw public key, and sign the `c2sp.org/identity-transparency` payload (`"c2sp.org/identity-transparency\x00" || 0x01 || 0x02 || SHA256(raw_pub) || SHA256(message)`):
+Generate an `ML-DSA-44` key pair (requires OpenSSL 3.5+), extract the 1,312-byte raw public key, and sign the `c2sp.org/idleaf-tlog` payload (`"c2sp.org/idleaf-tlog\x00" || 0x01 || SHA256(0x06 || raw_pub) || SHA256(message)`):
 
 ```bash
 openssl genpkey -algorithm ML-DSA-44 -out mldsa44_private.pem && openssl pkey -in mldsa44_private.pem -pubout -out mldsa44_public.pem
 openssl pkey -pubin -in mldsa44_public.pem -outform DER | tail -c 1312 > mldsa44_public.raw
-printf 'c2sp.org/identity-transparency\000\001\002' > sig_payload
-cat mldsa44_public.raw | openssl dgst -binary -sha256 >> sig_payload
+printf 'c2sp.org/idleaf-tlog\000\001' > sig_payload
+(printf '\006'; cat mldsa44_public.raw) | openssl dgst -binary -sha256 >> sig_payload
 cat artifact_dgst | openssl dgst -binary -sha256 >> sig_payload
 openssl pkeyutl -sign -inkey mldsa44_private.pem -rawin -in sig_payload -out artifact.sig
 openssl pkeyutl -verify -pubin -inkey mldsa44_public.pem -rawin -in sig_payload -sigfile artifact.sig # Should return Signature Verified Successfully

@@ -160,8 +160,8 @@ func testIdentityReadWrite(t *testing.T, config backendConfig) {
 			valDoubleHash := sha256.Sum256(contextVal[:])
 
 			buildPayload := func(rawPub []byte) []byte {
-				leafOwnerHash := sha256.Sum256(rawPub)
-				payload := append([]byte(identity_v1.SpecDomainSeparator), 0x00, identity_v1.LeafVersion, tt.receiptType)
+				leafOwnerHash := sha256.Sum256(append([]byte{tt.receiptType}, rawPub...))
+				payload := append([]byte(identity_v1.SpecDomainSeparator), 0x00, identity_v1.LeafVersion)
 				payload = append(payload, leafOwnerHash[:]...)
 				payload = append(payload, msgDoubleHash[:]...)
 				payload = append(payload, keyDoubleHash[:]...)
