@@ -118,9 +118,8 @@ func TestIdentityAlgorithmRegistry(t *testing.T) {
 			algorithmOptions: nil,
 		},
 		{
-			name: "valid identity algorithms (pure ed25519 and mldsa-44)",
+			name: "valid identity algorithm (mldsa-44)",
 			algorithmOptions: []string{
-				"ed25519",
 				"mldsa-44",
 			},
 		},
@@ -131,6 +130,14 @@ func TestIdentityAlgorithmRegistry(t *testing.T) {
 			},
 			wantErr:     true,
 			errContains: "parsing signature algorithm flag",
+		},
+		{
+			name: "valid format but not in allowed set (pure ed25519)",
+			algorithmOptions: []string{
+				"ed25519",
+			},
+			wantErr:     true,
+			errContains: "is not in the allowed set",
 		},
 		{
 			name: "valid format but not in allowed set (ed25519-ph)",

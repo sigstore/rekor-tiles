@@ -40,23 +40,19 @@ type PublicKeyCredential_Algorithm int32
 
 const (
 	PublicKeyCredential_ALGORITHM_UNSPECIFIED PublicKeyCredential_Algorithm = 0
-	// Ed25519 raw 32-byte public key and 64-byte signature (RFC 8032 Section 5.1.2).
-	PublicKeyCredential_ED25519 PublicKeyCredential_Algorithm = 1
 	// ML-DSA-44 raw 1,312-byte public key and 2,420-byte signature (FIPS 204).
-	PublicKeyCredential_ML_DSA_44 PublicKeyCredential_Algorithm = 2
+	PublicKeyCredential_ML_DSA_44 PublicKeyCredential_Algorithm = 6
 )
 
 // Enum value maps for PublicKeyCredential_Algorithm.
 var (
 	PublicKeyCredential_Algorithm_name = map[int32]string{
 		0: "ALGORITHM_UNSPECIFIED",
-		1: "ED25519",
-		2: "ML_DSA_44",
+		6: "ML_DSA_44",
 	}
 	PublicKeyCredential_Algorithm_value = map[string]int32{
 		"ALGORITHM_UNSPECIFIED": 0,
-		"ED25519":               1,
-		"ML_DSA_44":             2,
+		"ML_DSA_44":             6,
 	}
 )
 
@@ -90,16 +86,15 @@ func (PublicKeyCredential_Algorithm) EnumDescriptor() ([]byte, []int) {
 type PublicKeyCredential struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The raw public key bytes used to verify the signature, encoded as defined by algorithm
-	// (32-byte raw Ed25519 public key per RFC 8032 Section 5.1.2, or 1,312-byte raw ML-DSA-44
-	// public key per FIPS 204).
+	// (1,312-byte raw ML-DSA-44 public key per FIPS 204).
 	PublicKey []byte `protobuf:"bytes,1,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
 	// The signature algorithm and key/receipt encoding.
 	Algorithm PublicKeyCredential_Algorithm `protobuf:"varint,2,opt,name=algorithm,proto3,enum=dev.sigstore.rekor.v2.PublicKeyCredential_Algorithm" json:"algorithm,omitempty"`
 	// The raw signature computed over the specification identifier and leaf prefix,
-	// as defined by the c2sp.org/identity-transparency specification.
+	// as defined by the c2sp.org/idleaf-tlog specification.
 	Signature []byte `protobuf:"bytes,3,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Optional context value to record alongside the message. Must be a SHA-256 digest.
-	// Must be signed as defined by the c2sp.org/identity-transparency specification.
+	// Must be signed as defined by the c2sp.org/idleaf-tlog specification.
 	Context       []byte `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -304,17 +299,16 @@ var File_rekor_v2_identity_proto protoreflect.FileDescriptor
 
 const file_rekor_v2_identity_proto_rawDesc = "" +
 	"\n" +
-	"\x17rekor/v2/identity.proto\x12\x15dev.sigstore.rekor.v2\x1a\x1fgoogle/api/field_behavior.proto\"\x93\x02\n" +
+	"\x17rekor/v2/identity.proto\x12\x15dev.sigstore.rekor.v2\x1a\x1fgoogle/api/field_behavior.proto\"\x86\x02\n" +
 	"\x13PublicKeyCredential\x12\"\n" +
 	"\n" +
 	"public_key\x18\x01 \x01(\fB\x03\xe0A\x02R\tpublicKey\x12W\n" +
 	"\talgorithm\x18\x02 \x01(\x0e24.dev.sigstore.rekor.v2.PublicKeyCredential.AlgorithmB\x03\xe0A\x02R\talgorithm\x12!\n" +
 	"\tsignature\x18\x03 \x01(\fB\x03\xe0A\x02R\tsignature\x12\x18\n" +
-	"\acontext\x18\x04 \x01(\fR\acontext\"B\n" +
+	"\acontext\x18\x04 \x01(\fR\acontext\"5\n" +
 	"\tAlgorithm\x12\x19\n" +
-	"\x15ALGORITHM_UNSPECIFIED\x10\x00\x12\v\n" +
-	"\aED25519\x10\x01\x12\r\n" +
-	"\tML_DSA_44\x10\x02\"+\n" +
+	"\x15ALGORITHM_UNSPECIFIED\x10\x00\x12\r\n" +
+	"\tML_DSA_44\x10\x06\"+\n" +
 	"\x0eOidcCredential\x12\x19\n" +
 	"\x05token\x18\x01 \x01(\tB\x03\xe0A\x02R\x05token\"\xcc\x01\n" +
 	"\x13IdentityRequestV001\x12K\n" +

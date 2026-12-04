@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,19 +29,17 @@ import (
 	"github.com/sigstore/fulcio/pkg/identity"
 	"github.com/sigstore/rekor-tiles/v2/internal/algorithmregistry"
 	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf"
-	"github.com/sigstore/sigstore/pkg/cryptoutils"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/transparency-dev/merkle/rfc6962"
 )
 
 const (
-	SpecDomainSeparator = "c2sp.org/identity-transparency"
+	SpecDomainSeparator = "c2sp.org/idleaf-tlog"
 	LeafVersion         = byte(0x01)
 	ReceiptTypeNull     = byte(0x00)
-	ReceiptTypeEd25519  = byte(0x01)
-	ReceiptTypeMLDSA44  = byte(0x02)
-	// ReceiptType 0x03 (Hybrid-Ed25519-ML-DSA-44-sshsig) is reserved pending draft standardization.
-	ContextKeyName = "context"
+	// ReceiptType values are loosely aligned with c2sp.org/signed-note@v1.1.0#signature-types.
+	ReceiptTypeMLDSA44 = byte(0x06)
+	ContextKeyName     = "context"
 )
 
 type hashedNameValue struct {
@@ -55,7 +52,7 @@ func validatePublicKeyCredential(cred *pb.PublicKeyCredential) error {
 		return errors.New("public key credential is nil")
 	}
 	switch cred.GetAlgorithm() {
-	case pb.PublicKeyCredential_ED25519, pb.PublicKeyCredential_ML_DSA_44:
+	case pb.PublicKeyCredential_ML_DSA_44:
 	default:
 		return errors.New("unsupported or missing public key algorithm")
 	}
@@ -96,11 +93,22 @@ func validate(req *pb.IdentityRequestV001) error {
 	return nil
 }
 
+// hashLeafOwner computes SHA-256(ReceiptType || leaf owner).
+func hashLeafOwner(receiptType byte, leafOwner []byte) [sha256.Size]byte {
+	h := sha256.New()
+	h.Write([]byte{receiptType})
+	h.Write(leafOwner)
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return sum
+}
+
 // computeLeafPrefix builds the leaf entry bytes preceding Hash(receipt):
-// 0x01 || ReceiptType || Hash(leaf owner) || Hash(message) || sorted(Hash(Hash(name)) || Hash(Hash(value))).
-func computeLeafPrefix(receiptType byte, leafOwnerHash [sha256.Size]byte, message []byte, pairs []hashedNameValue) []byte {
-	prefix := make([]byte, 0, 2+2*sha256.Size+len(pairs)*2*sha256.Size)
-	prefix = append(prefix, LeafVersion, receiptType)
+// 0x01 || Hash(ReceiptType || leaf owner) || Hash(message) || sorted(Hash(Hash(name)) || Hash(Hash(value))).
+func computeLeafPrefix(receiptType byte, leafOwner []byte, message []byte, pairs []hashedNameValue) []byte {
+	prefix := make([]byte, 0, 1+2*sha256.Size+len(pairs)*2*sha256.Size)
+	prefix = append(prefix, LeafVersion)
+	leafOwnerHash := hashLeafOwner(receiptType, leafOwner)
 	prefix = append(prefix, leafOwnerHash[:]...)
 
 	msgHash := sha256.Sum256(message)
@@ -147,8 +155,7 @@ func computeOIDCLeaf(message []byte, issuer string, oidcClaims map[string]string
 			valDoubleHash:  sha256.Sum256(valHash[:]),
 		})
 	}
-	leafOwnerHash := sha256.Sum256([]byte(issuer))
-	leafPrefix := computeLeafPrefix(ReceiptTypeNull, leafOwnerHash, message, pairs)
+	leafPrefix := computeLeafPrefix(ReceiptTypeNull, []byte(issuer), message, pairs)
 	// NULL receipt (0x00): the receipt is the empty byte string "", so Hash(receipt) is SHA-256("").
 	// In a future revision, a receipt type may be defined for a zero-knowledge proof over
 	// a valid identity token instead.
@@ -166,29 +173,6 @@ func publicKeyToLogEntry(cred *pb.PublicKeyCredential, message []byte, algorithm
 		verify      func(payload []byte) error
 	)
 	switch cred.GetAlgorithm() {
-	case pb.PublicKeyCredential_ED25519:
-		if len(pubKey) != ed25519.PublicKeySize {
-			return nil, nil, fmt.Errorf("invalid public key length, must be %d bytes for Ed25519", ed25519.PublicKeySize)
-		}
-		if len(sig) != ed25519.SignatureSize {
-			return nil, nil, fmt.Errorf("invalid signature length, must be %d bytes for Ed25519", ed25519.SignatureSize)
-		}
-		edPub := ed25519.PublicKey(pubKey)
-		if err := cryptoutils.ValidateEd25519PublicKey(edPub); err != nil {
-			return nil, nil, fmt.Errorf("invalid Ed25519 public key: %w", err)
-		}
-		if err := cryptoutils.ValidateEd25519SignatureR(sig); err != nil {
-			return nil, nil, fmt.Errorf("invalid Ed25519 signature: %w", err)
-		}
-		pub = edPub
-		receiptType = ReceiptTypeEd25519
-		verify = func(payload []byte) error {
-			if !ed25519.Verify(edPub, payload, sig) {
-				return errors.New("invalid signature")
-			}
-			return nil
-		}
-
 	case pb.PublicKeyCredential_ML_DSA_44:
 		if len(pubKey) != mldsa.MLDSA44().PublicKeySize() {
 			return nil, nil, fmt.Errorf("invalid public key length, must be %d bytes for ML-DSA-44", mldsa.MLDSA44().PublicKeySize())
@@ -234,8 +218,7 @@ func publicKeyToLogEntry(cred *pb.PublicKeyCredential, message []byte, algorithm
 		extraData = fmt.Appendf(nil, "%s:%s", ContextKeyName, hex.EncodeToString(contextBytes))
 	}
 
-	leafOwnerHash := sha256.Sum256(pubKey)
-	leafPrefix := computeLeafPrefix(receiptType, leafOwnerHash, message, pairs)
+	leafPrefix := computeLeafPrefix(receiptType, pubKey, message, pairs)
 	payload := computeSignaturePayload(leafPrefix)
 
 	if err := verify(payload); err != nil {

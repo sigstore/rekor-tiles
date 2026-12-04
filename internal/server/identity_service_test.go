@@ -17,7 +17,7 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -130,19 +130,18 @@ func setupMockOIDC(t *testing.T) (*config.FulcioConfig, string, string) {
 }
 
 func TestCreateIdentityEntry(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rawPub := []byte(pub)
-	leafOwnerHash := sha256.Sum256(rawPub)
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	rawPub := priv.PublicKey().Bytes()
+	leafOwnerHash := sha256.Sum256(append([]byte{identity_v1.ReceiptTypeMLDSA44}, rawPub...))
 
 	msgHash := sha256.Sum256([]byte("hello world"))
-	payload := append([]byte(identity_v1.SpecDomainSeparator), 0x00, identity_v1.LeafVersion, identity_v1.ReceiptTypeEd25519)
+	payload := append([]byte(identity_v1.SpecDomainSeparator), 0x00, identity_v1.LeafVersion)
 	payload = append(payload, leafOwnerHash[:]...)
 	msgDoubleHash := sha256.Sum256(msgHash[:])
 	payload = append(payload, msgDoubleHash[:]...)
-	sig := ed25519.Sign(priv, payload)
+	sig, err := priv.Sign(nil, payload, nil)
+	require.NoError(t, err)
 
 	contextVal := sha256.Sum256([]byte("bar"))
 	contextPayload := append([]byte{}, payload...)
@@ -151,23 +150,20 @@ func TestCreateIdentityEntry(t *testing.T) {
 	vDoubleHash := sha256.Sum256(contextVal[:])
 	contextPayload = append(contextPayload, kDoubleHash[:]...)
 	contextPayload = append(contextPayload, vDoubleHash[:]...)
-	contextSig := ed25519.Sign(priv, contextPayload)
+	contextSig, err := priv.Sign(nil, contextPayload, nil)
+	require.NoError(t, err)
 
 	defaultAlgReg, err := algorithmregistry.IdentityAlgorithmRegistry(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	disallowedAlgReg, err := algorithmregistry.IdentityAlgorithmRegistry([]string{"mldsa-44"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
+	disallowedAlgReg, err := algorithmregistry.AlgorithmRegistry(nil)
+	require.NoError(t, err)
 
 	oidcCfg, oidcTok, oidcIssuerURL := setupMockOIDC(t)
 
 	validReq := &pb.IdentityRequestV001{
 		Credential: &pb.IdentityRequestV001_PublicKey{
 			PublicKey: &pb.PublicKeyCredential{
-				Algorithm: pb.PublicKeyCredential_ED25519,
+				Algorithm: pb.PublicKeyCredential_ML_DSA_44,
 				PublicKey: rawPub,
 				Signature: sig,
 			},
@@ -206,7 +202,7 @@ func TestCreateIdentityEntry(t *testing.T) {
 			req: &pb.IdentityRequestV001{
 				Credential: &pb.IdentityRequestV001_PublicKey{
 					PublicKey: &pb.PublicKeyCredential{
-						Algorithm: pb.PublicKeyCredential_ED25519,
+						Algorithm: pb.PublicKeyCredential_ML_DSA_44,
 						PublicKey: rawPub,
 						Signature: contextSig,
 						Context:   contextVal[:],
@@ -259,7 +255,7 @@ func TestCreateIdentityEntry(t *testing.T) {
 			req: &pb.IdentityRequestV001{
 				Credential: &pb.IdentityRequestV001_PublicKey{
 					PublicKey: &pb.PublicKeyCredential{
-						Algorithm: pb.PublicKeyCredential_ED25519,
+						Algorithm: pb.PublicKeyCredential_ML_DSA_44,
 						PublicKey: rawPub,
 						Signature: sig,
 					},

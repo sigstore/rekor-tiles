@@ -27,26 +27,23 @@ option ruby_package = "Sigstore::Rekor::V2";
 message PublicKeyCredential {
     enum Algorithm {
         ALGORITHM_UNSPECIFIED = 0;
-        // Ed25519 raw 32-byte public key and 64-byte signature (RFC 8032 Section 5.1.2).
-        ED25519 = 1;
         // ML-DSA-44 raw 1,312-byte public key and 2,420-byte signature (FIPS 204).
-        ML_DSA_44 = 2;
+        ML_DSA_44 = 6;
     }
 
     // The raw public key bytes used to verify the signature, encoded as defined by algorithm
-    // (32-byte raw Ed25519 public key per RFC 8032 Section 5.1.2, or 1,312-byte raw ML-DSA-44
-    // public key per FIPS 204).
+    // (1,312-byte raw ML-DSA-44 public key per FIPS 204).
     bytes public_key = 1 [(google.api.field_behavior) = REQUIRED];
 
     // The signature algorithm and key/receipt encoding.
     Algorithm algorithm = 2 [(google.api.field_behavior) = REQUIRED];
 
     // The raw signature computed over the specification identifier and leaf prefix,
-    // as defined by the c2sp.org/identity-transparency specification.
+    // as defined by the c2sp.org/idleaf-tlog specification.
     bytes signature = 3 [(google.api.field_behavior) = REQUIRED];
 
     // Optional context value to record alongside the message. Must be a SHA-256 digest.
-    // Must be signed as defined by the c2sp.org/identity-transparency specification.
+    // Must be signed as defined by the c2sp.org/idleaf-tlog specification.
     bytes context = 4;
 }
 
