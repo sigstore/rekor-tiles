@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,7 +29,6 @@ import (
 	"github.com/sigstore/fulcio/pkg/identity"
 	"github.com/sigstore/rekor-tiles/v2/internal/algorithmregistry"
 	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf"
-	"github.com/sigstore/sigstore/pkg/cryptoutils"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/transparency-dev/merkle/rfc6962"
 )
@@ -39,9 +37,9 @@ const (
 	SpecDomainSeparator = "c2sp.org/identity-transparency"
 	LeafVersion         = byte(0x01)
 	ReceiptTypeNull     = byte(0x00)
-	ReceiptTypeEd25519  = byte(0x01)
-	ReceiptTypeMLDSA44  = byte(0x02)
-	// ReceiptType 0x03 (Hybrid-Ed25519-ML-DSA-44-sshsig) is reserved pending draft standardization.
+	// ReceiptType 0x01 (Ed25519) is defined in the C2SP spec but unsupported here.
+	ReceiptTypeMLDSA44 = byte(0x02)
+	// ReceiptType 0x03 (Hybrid-Ed25519-ML-DSA-44-sshsig) is defined but unsupported here.
 	ContextKeyName = "context"
 )
 
@@ -55,7 +53,7 @@ func validatePublicKeyCredential(cred *pb.PublicKeyCredential) error {
 		return errors.New("public key credential is nil")
 	}
 	switch cred.GetAlgorithm() {
-	case pb.PublicKeyCredential_ED25519, pb.PublicKeyCredential_ML_DSA_44:
+	case pb.PublicKeyCredential_ML_DSA_44:
 	default:
 		return errors.New("unsupported or missing public key algorithm")
 	}
@@ -166,29 +164,6 @@ func publicKeyToLogEntry(cred *pb.PublicKeyCredential, message []byte, algorithm
 		verify      func(payload []byte) error
 	)
 	switch cred.GetAlgorithm() {
-	case pb.PublicKeyCredential_ED25519:
-		if len(pubKey) != ed25519.PublicKeySize {
-			return nil, nil, fmt.Errorf("invalid public key length, must be %d bytes for Ed25519", ed25519.PublicKeySize)
-		}
-		if len(sig) != ed25519.SignatureSize {
-			return nil, nil, fmt.Errorf("invalid signature length, must be %d bytes for Ed25519", ed25519.SignatureSize)
-		}
-		edPub := ed25519.PublicKey(pubKey)
-		if err := cryptoutils.ValidateEd25519PublicKey(edPub); err != nil {
-			return nil, nil, fmt.Errorf("invalid Ed25519 public key: %w", err)
-		}
-		if err := cryptoutils.ValidateEd25519SignatureR(sig); err != nil {
-			return nil, nil, fmt.Errorf("invalid Ed25519 signature: %w", err)
-		}
-		pub = edPub
-		receiptType = ReceiptTypeEd25519
-		verify = func(payload []byte) error {
-			if !ed25519.Verify(edPub, payload, sig) {
-				return errors.New("invalid signature")
-			}
-			return nil
-		}
-
 	case pb.PublicKeyCredential_ML_DSA_44:
 		if len(pubKey) != mldsa.MLDSA44().PublicKeySize() {
 			return nil, nil, fmt.Errorf("invalid public key length, must be %d bytes for ML-DSA-44", mldsa.MLDSA44().PublicKeySize())

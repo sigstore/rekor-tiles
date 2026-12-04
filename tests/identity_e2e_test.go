@@ -19,7 +19,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
@@ -117,16 +116,19 @@ func testIdentityReadWrite(t *testing.T, config backendConfig) {
 		name        string
 		algorithm   pb.PublicKeyCredential_Algorithm
 		receiptType byte
+		message     string
 	}{
-		{
-			name:        "ED25519",
-			algorithm:   pb.PublicKeyCredential_ED25519,
-			receiptType: identity_v1.ReceiptTypeEd25519,
-		},
 		{
 			name:        "ML_DSA_44",
 			algorithm:   pb.PublicKeyCredential_ML_DSA_44,
 			receiptType: identity_v1.ReceiptTypeMLDSA44,
+			message:     "hello world",
+		},
+		{
+			name:        "ML_DSA_44_second_entry",
+			algorithm:   pb.PublicKeyCredential_ML_DSA_44,
+			receiptType: identity_v1.ReceiptTypeMLDSA44,
+			message:     "hello world 2",
 		},
 	}
 
@@ -149,8 +151,7 @@ func testIdentityReadWrite(t *testing.T, config backendConfig) {
 			initialTreeSize := checkpoint.Size
 
 			// Create a message hash
-			message := []byte("hello world")
-			msgHash := sha256.Sum256(message)
+			msgHash := sha256.Sum256([]byte(tt.message))
 			msgDoubleHash := sha256.Sum256(msgHash[:])
 
 			contextKey := sha256.Sum256([]byte(identity_v1.ContextKeyName))
@@ -168,24 +169,13 @@ func testIdentityReadWrite(t *testing.T, config backendConfig) {
 				return payload
 			}
 
-			var pubBytes []byte
-			var sig []byte
+			require.Equal(t, pb.PublicKeyCredential_ML_DSA_44, tt.algorithm)
+			priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
+			require.NoError(t, err)
 
-			switch tt.algorithm {
-			case pb.PublicKeyCredential_ED25519:
-				pub, priv, err := ed25519.GenerateKey(rand.Reader)
-				require.NoError(t, err)
-
-				pubBytes = []byte(pub)
-				sig = ed25519.Sign(priv, buildPayload(pubBytes))
-			case pb.PublicKeyCredential_ML_DSA_44:
-				priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
-				require.NoError(t, err)
-
-				pubBytes = priv.PublicKey().Bytes()
-				sig, err = priv.Sign(nil, buildPayload(pubBytes), nil)
-				require.NoError(t, err)
-			}
+			pubBytes := priv.PublicKey().Bytes()
+			sig, err := priv.Sign(nil, buildPayload(pubBytes), nil)
+			require.NoError(t, err)
 
 			req := &pb.IdentityRequestV001{
 				Credential: &pb.IdentityRequestV001_PublicKey{
