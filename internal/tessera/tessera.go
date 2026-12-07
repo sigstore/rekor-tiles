@@ -79,6 +79,7 @@ type storage struct {
 	addFn            tessera.AddFn
 	readTileFn       client.TileFetcherFunc
 	readCheckpointFn client.CheckpointFetcherFunc
+	proofs           *tileCache
 }
 
 // NewAppendOptions initializes the Tessera append options with a checkpoint signer, which is the only non-optional append option.
@@ -128,6 +129,10 @@ func NewStorage(ctx context.Context, origin string, driver tessera.Driver, appen
 	if err != nil {
 		return nil, nil, fmt.Errorf("getting tessera appender: %w", err)
 	}
+	proofs, err := newTileCache(ctx, reader.ReadTile, defaultTileCacheSize)
+	if err != nil {
+		return nil, nil, errors.Join(err, shutdown(ctx))
+	}
 	slog.Info("starting Tessera sequencer")
 	awaiter := tessera.NewPublicationAwaiter(ctx, reader.ReadCheckpoint, 1*time.Second)
 	return &storage{
@@ -136,6 +141,7 @@ func NewStorage(ctx context.Context, origin string, driver tessera.Driver, appen
 		addFn:            appender.Add,
 		readTileFn:       reader.ReadTile,
 		readCheckpointFn: reader.ReadCheckpoint,
+		proofs:           proofs,
 	}, shutdown, nil
 }
 
@@ -213,11 +219,7 @@ func (s *storage) buildProof(ctx context.Context, idx *safeint.SafeInt64, signed
 	if err != nil {
 		return nil, fmt.Errorf("unmarshalling checkpoint: %w", err)
 	}
-	proofBuilder, err := client.NewProofBuilder(ctx, checkpoint.Size, s.ReadTile)
-	if err != nil {
-		return nil, fmt.Errorf("new proof builder: %w", err)
-	}
-	inclusionProof, err := proofBuilder.InclusionProof(ctx, idx.U())
+	inclusionProof, err := s.proofs.InclusionProof(ctx, idx.U(), checkpoint.Size)
 	if err != nil {
 		return nil, fmt.Errorf("generating inclusion proof: %w", err)
 	}
