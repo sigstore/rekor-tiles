@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sigstore/rekor-tiles/v2/internal/tessera"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -33,6 +34,13 @@ func TestInitializeFlags(t *testing.T) {
 	}
 	if cmd.Flags().Lookup("server-idle-timeout") == nil {
 		t.Error("expected server-idle-timeout flag to be registered")
+	}
+	asSize, err := cmd.Flags().GetUint("antispam-in-memory-size")
+	if err != nil {
+		t.Fatalf("unexpected error getting antispam-in-memory-size: %v", err)
+	}
+	if asSize != tessera.DefaultAntispamInMemorySize {
+		t.Errorf("expected default antispam-in-memory-size to be %d, got %d", tessera.DefaultAntispamInMemorySize, asSize)
 	}
 	if cmd.Flags().Lookup("oidc-config") != nil {
 		t.Error("did not expect oidc-config flag to be registered on regular serve command")

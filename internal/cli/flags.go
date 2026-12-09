@@ -74,6 +74,7 @@ func initialize(serveCmd *cobra.Command, allowedSigningAlgorithms []v1.PublicKey
 
 	// antispam configs
 	serveCmd.Flags().Bool("persistent-antispam", false, "whether to enable persistent antispam measures")
+	serveCmd.Flags().Uint("antispam-in-memory-size", tessera.DefaultAntispamInMemorySize, "maximum number of entries in the per-instance in-memory antispam LRU cache")
 	serveCmd.Flags().Uint("antispam-max-batch-size", 0, "maximum batch size for deduplication operations; will default to Tessera recommendation if unset; for Spanner, recommend around 1500 with 300 or more PU, or around 64 for smaller (e.g. 100 PU) instances")
 	serveCmd.Flags().Uint("antispam-pushback-threshold", 0, "maximum number of 'in-flight' add requests the antispam operator will allow before pushing back; will default to Tessera recommendation if unset")
 

@@ -39,6 +39,9 @@ const (
 	DefaultBatchMaxAge            = tessera.DefaultBatchMaxAge
 	DefaultCheckpointInterval     = tessera.DefaultCheckpointInterval
 	DefaultPushbackMaxOutstanding = tessera.DefaultPushbackMaxOutstanding
+	// DefaultAntispamInMemorySize is smaller than tessera.DefaultAntispamInMemorySize (256Ki)
+	// to bound per-instance memory while remaining above PushbackThreshold * frontends.
+	DefaultAntispamInMemorySize = 40000
 )
 
 type DuplicateError struct {
@@ -102,10 +105,13 @@ func WithLifecycleOptions(opts *tessera.AppendOptions, batchMaxSize uint, baxMax
 }
 
 // WithAntispamOptions accepts an initialized AppendOptions and adds antispam options to it.
-// Accepts an optional persistent antispam provider. If nil, antispam does not persist between
-// server restarts. Returns the mutated options object for readability.
-func WithAntispamOptions(opts *tessera.AppendOptions, as tessera.Antispam) *tessera.AppendOptions {
-	inMemoryLRUSize := uint(256) // There's no documentation providing guidance on this cache size. Use a hard-coded value for now and consider exposing it as a configuration option later.
+// If inMemoryLRUSize is 0, DefaultAntispamInMemorySize is used. Accepts an optional persistent
+// antispam provider. If nil, antispam does not persist between server restarts. Returns the
+// mutated options object for readability.
+func WithAntispamOptions(opts *tessera.AppendOptions, inMemoryLRUSize uint, as tessera.Antispam) *tessera.AppendOptions {
+	if inMemoryLRUSize == 0 {
+		inMemoryLRUSize = DefaultAntispamInMemorySize
+	}
 	opts = opts.WithAntispam(inMemoryLRUSize, as)
 	return opts
 }
