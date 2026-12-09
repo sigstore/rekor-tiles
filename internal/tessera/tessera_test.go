@@ -419,7 +419,8 @@ func TestAppendOptions(t *testing.T) {
 	assert.Equal(t, 42*time.Millisecond, ao.BatchMaxAge())
 	assert.Equal(t, 42*time.Second, ao.CheckpointInterval())
 	assert.Equal(t, uint(42), ao.PushbackMaxOutstanding())
-	ao = WithAntispamOptions(ao, nil) // initializes non-persistent antispam
+	ao = WithAntispamOptions(ao, 42, nil) // initializes non-persistent antispam
+	ao = WithAntispamOptions(ao, 0, nil)  // falls back to DefaultAntispamInMemorySize
 	examplePolicy := `witness o1 transparency.dev/DEV:witness-little-garden+d8042a87+BCtusOxINQNUTN5Oj8HObRkh2yHf/MwYaGX4CPdiVEPM https://api.transparency.dev/dev/witness/little-garden 
 quorum o1`
 	_, err = WithWitnessing(ao, []byte(examplePolicy))

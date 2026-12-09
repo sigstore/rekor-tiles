@@ -132,7 +132,7 @@ func runServer(cmd *cobra.Command, isIdentity bool) {
 			os.Exit(1)
 		}
 		appendOptions = tessera.WithLifecycleOptions(appendOptions, viper.GetUint("batch-max-size"), viper.GetDuration("batch-max-age"), viper.GetDuration("checkpoint-interval"), viper.GetUint("pushback-max-outstanding"))
-		appendOptions = tessera.WithAntispamOptions(appendOptions, persistentAntispam)
+		appendOptions = tessera.WithAntispamOptions(appendOptions, viper.GetUint("antispam-in-memory-size"), persistentAntispam)
 		if wpf := viper.GetString("witness-policy-path"); wpf != "" {
 			f, err := os.ReadFile(wpf)
 			if err != nil {
