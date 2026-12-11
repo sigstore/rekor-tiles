@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	logformat "github.com/transparency-dev/formats/log"
 	"github.com/transparency-dev/merkle/rfc6962"
 	"github.com/transparency-dev/tessera"
+	"github.com/transparency-dev/tessera/client"
 )
 
 func TestAdd(t *testing.T) {
@@ -41,11 +43,13 @@ gb/AnEEsBNpTobDduU3OSNaiTp6liYf31FoE6AB/s8o=
 
 — test.origin AAAAAW5vb3AKMQpnYi9BbkVFc0JOcFRvYkRkdVUzT1NOYWlUcDZsaVlmMzFGb0U2QUIvczhvPQo=`), nil
 	}
+	readTile := func(_ context.Context, _, _ uint64, _ uint8) ([]byte, error) {
+		return tileHash, nil
+	}
 	s := storage{
-		awaiter: tessera.NewPublicationAwaiter(ctx, readCheckpoint, 10*time.Millisecond),
-		readTileFn: func(_ context.Context, _, _ uint64, _ uint8) ([]byte, error) {
-			return tileHash, nil
-		},
+		awaiter:    tessera.NewPublicationAwaiter(ctx, readCheckpoint, 10*time.Millisecond),
+		readTileFn: readTile,
+		proofs:     mustTileCache(t, readTile),
 	}
 	entry := tessera.NewEntry([]byte("stuff"))
 	tests := []struct {
@@ -302,12 +306,12 @@ func TestAddOrGet(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			testCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
-			var readTileCalls int
+			var readTileCalls atomic.Int32
 			readTileFn := test.readTileFn
 			if readTileFn != nil {
 				orig := readTileFn
 				readTileFn = func(ctx context.Context, l, i uint64, p uint8) ([]byte, error) {
-					readTileCalls++
+					readTileCalls.Add(1)
 					if test.cancelOnTileRead {
 						cancel()
 					}
@@ -330,13 +334,14 @@ func TestAddOrGet(t *testing.T) {
 				addFn:            test.addFn,
 				readTileFn:       readTileFn,
 				readCheckpointFn: readCheckpointFn,
+				proofs:           mustTileCache(t, readTileFn),
 			}
 			got, gotDup, gotErr := s.AddOrGet(testCtx, entry)
 			if test.readCheckpointFn != nil {
 				assert.Equal(t, test.expectCheckpointCalled, readCheckpointCalled)
 			}
 			if test.expectTileCalls > 0 {
-				assert.Equal(t, test.expectTileCalls, readTileCalls)
+				assert.Equal(t, int32(test.expectTileCalls), readTileCalls.Load())
 			}
 			if test.expectErr != "" {
 				require.ErrorContains(t, gotErr, test.expectErr)
@@ -433,4 +438,13 @@ func hexDecodeOrDie(t *testing.T, text string) []byte {
 		t.Fatal(err)
 	}
 	return decoded
+}
+
+func mustTileCache(t *testing.T, fetch client.TileFetcherFunc) *tileCache {
+	t.Helper()
+	tc, err := newTileCache(context.Background(), fetch, defaultTileCacheSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tc
 }
