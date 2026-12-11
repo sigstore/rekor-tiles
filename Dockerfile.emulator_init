@@ -13,7 +13,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-stable@sha256:41a1176a6f78d7ec0d51179d9ba4539093e8a7fff693c010e81122508d02ffcc
+FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:595.0.0-stable@sha256:74c6a109e6c1ddadb71e9374bb05daa40da8db408d9bd64132c804bf2c210dcc
 
 ADD ./config/emulator_init.sh /root/
 RUN chmod +x /root/emulator_init.sh
