@@ -17,7 +17,7 @@
 services:
   # S3Proxy - S3-compatible object storage emulator
   s3proxy:
-    image: andrewgaul/s3proxy:4.2.0@sha256:2ea6a1178aecdfdda5caa2b37e10fc73c9359f066b4a0a3f8ff1efbac9634159
+    image: andrewgaul/s3proxy:4.3.0@sha256:5158d3f0ffb7412b44017819219e2b261bfad2ea2e94d845ce6306a40a30fc1b
     ports:
       - "9000:80"   # S3 API
     environment:
