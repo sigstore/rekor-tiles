@@ -326,8 +326,8 @@ func TestTileCacheRecoversFetchPanic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tc.InclusionProof(context.Background(), 3, 300); err == nil {
-		t.Fatal("expected an error from a panicking read")
+	if _, err := tc.InclusionProof(context.Background(), 3, 300); !errors.Is(err, ErrTileReadPanic) {
+		t.Fatalf("got error %v, want one wrapping ErrTileReadPanic", err)
 	}
 }
 

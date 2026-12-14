@@ -18,7 +18,10 @@ package tessera
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
@@ -140,6 +143,11 @@ type tileCache struct {
 	group singleflight.Group
 }
 
+// ErrTileReadPanic is wrapped by the error returned to every request that was
+// waiting on a shared tile read that panicked. The panic is logged once, with
+// its stack, where it's recovered.
+var ErrTileReadPanic = errors.New("panic")
+
 func newTileCache(ctx context.Context, fetch client.TileFetcherFunc, size int) (*tileCache, error) {
 	c, err := lru.New[tileKey, *hashedTile](size)
 	if err != nil {
@@ -162,7 +170,8 @@ func (t *tileCache) tile(ctx context.Context, level, index uint64, p uint8) (*ha
 		// panic recovery handler, and would crash the process on a panic.
 		defer func() {
 			if r := recover(); r != nil {
-				ht, err = nil, fmt.Errorf("reading tile level %d index %d p %d: panic: %v", level, index, p, r)
+				slog.Error("recovered from panic reading tile", "level", level, "index", index, "p", p, "panic", r, "stack", debug.Stack())
+				ht, err = nil, fmt.Errorf("reading tile level %d index %d p %d: %w: %v", level, index, p, ErrTileReadPanic, r)
 			}
 		}()
 		if ht, ok := t.cache.Get(k); ok {
