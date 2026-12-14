@@ -345,8 +345,8 @@ func TestCreateIdentityEntry(t *testing.T) {
 			addFn: func() (*rekor_pb.TransparencyLogEntry, error) {
 				return nil, fmt.Errorf("building inclusion proof: %w", tessera.ErrTileReadPanic)
 			},
-			expectError:       fmt.Errorf("failed to integrate entry"),
-			expectedCode:      codes.Unknown,
+			expectError:       fmt.Errorf("internal server error"),
+			expectedCode:      codes.Internal,
 			expectPanicMetric: true,
 		},
 		{

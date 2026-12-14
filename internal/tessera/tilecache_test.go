@@ -22,10 +22,13 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/transparency-dev/merkle/compact"
@@ -86,7 +89,7 @@ func (l *testLog) ReadTile(_ context.Context, level, index uint64, p uint8) ([]b
 
 func TestTileCacheInclusionProof(t *testing.T) {
 	ctx := context.Background()
-	const maxSize = 70000 // spans level-1 tiles, which start at 65,536 leaves
+	const maxSize = 70000 // past 65,536 leaves, where the first level-2 tile appears
 	tl := newTestLog(maxSize)
 	ref := testonly.New(rfc6962.DefaultHasher)
 	for _, h := range tl.leaves {
@@ -182,75 +185,85 @@ func TestTileCacheDoesNotCacheErrors(t *testing.T) {
 }
 
 func TestTileCacheCancelledCallerStopsWaiting(t *testing.T) {
-	tl := newTestLog(512)
-	release := make(chan struct{})
-	var started sync.Once
-	reading := make(chan struct{})
-	var reads atomic.Int64
-	sharedReadCancelled := make(chan error, 2)
-	tc, err := newTileCache(context.Background(), func(ctx context.Context, level, index uint64, p uint8) ([]byte, error) {
-		reads.Add(1)
-		started.Do(func() { close(reading) })
-		select {
-		case <-release:
-		case <-ctx.Done():
-			sharedReadCancelled <- ctx.Err()
-			return nil, ctx.Err()
+	synctest.Test(t, func(t *testing.T) {
+		tl := newTestLog(512)
+		release := make(chan struct{})
+		var started sync.Once
+		reading := make(chan struct{})
+		var reads atomic.Int64
+		sharedReadCancelled := make(chan error, 2)
+		tc, err := newTileCache(context.Background(), func(ctx context.Context, level, index uint64, p uint8) ([]byte, error) {
+			reads.Add(1)
+			started.Do(func() { close(reading) })
+			select {
+			case <-release:
+			case <-ctx.Done():
+				sharedReadCancelled <- ctx.Err()
+				return nil, ctx.Err()
+			}
+			return tl.ReadTile(ctx, level, index, p)
+		}, 64)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return tl.ReadTile(ctx, level, index, p)
-	}, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() { <-reading; cancel() }()
-	if _, err := tc.InclusionProof(ctx, 3, 300); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled caller: got %v, want context.Canceled", err)
-	}
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { <-reading; cancel() }()
+		if _, err := tc.InclusionProof(ctx, 3, 300); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled caller: got %v, want context.Canceled", err)
+		}
 
-	// A second caller arrives after the first gave up. It must share the
-	// read that's still running rather than start another one.
-	other := make(chan error, 1)
-	go func() {
-		_, err := tc.InclusionProof(context.Background(), 3, 300)
-		other <- err
-	}()
-	close(release)
-	if err := <-other; err != nil {
-		t.Fatalf("other caller: %v", err)
-	}
-	select {
-	case err := <-sharedReadCancelled:
-		t.Fatalf("shared read was cancelled with its first caller: %v", err)
-	default:
-	}
-	// Index 3 of a 300-leaf tree needs tile 0/0 (full) and tile 0/1.p/44.
-	if r := reads.Load(); r != 2 {
-		t.Errorf("did %d tile reads, want 2", r)
-	}
+		// A second caller arrives after the first gave up. It must share the
+		// read that's still running rather than start another one.
+		other := make(chan error, 1)
+		go func() {
+			_, err := tc.InclusionProof(context.Background(), 3, 300)
+			other <- err
+		}()
+		// Release the read only once the second caller is blocked on it.
+		synctest.Wait()
+		if r := reads.Load(); r != 1 {
+			t.Fatalf("second caller started its own read: %d reads in flight, want 1", r)
+		}
+		close(release)
+		if err := <-other; err != nil {
+			t.Fatalf("other caller: %v", err)
+		}
+		select {
+		case err := <-sharedReadCancelled:
+			t.Fatalf("shared read was cancelled with its first caller: %v", err)
+		default:
+		}
+		// Index 3 of a 300-leaf tree needs tile 0/0 (full) and tile 0/1.p/44.
+		if r := reads.Load(); r != 2 {
+			t.Errorf("did %d tile reads, want 2", r)
+		}
+	})
 }
 
 func TestTileCacheCancelledCallerDoesNotRead(t *testing.T) {
-	read := make(chan struct{}, 1)
-	tc, err := newTileCache(context.Background(), func(context.Context, uint64, uint64, uint8) ([]byte, error) {
-		read <- struct{}{}
-		return nil, errors.New("unexpected read")
-	}, 64)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := tc.InclusionProof(ctx, 3, 300); !errors.Is(err, context.Canceled) {
-		t.Fatalf("got %v, want context.Canceled", err)
-	}
-	// A shared read would run on its own goroutine, so give it a moment.
-	select {
-	case <-read:
-		t.Error("started a tile read for a caller that was already cancelled")
-	case <-time.After(100 * time.Millisecond):
-	}
+	synctest.Test(t, func(t *testing.T) {
+		read := make(chan struct{}, 1)
+		tc, err := newTileCache(context.Background(), func(context.Context, uint64, uint64, uint8) ([]byte, error) {
+			read <- struct{}{}
+			return nil, errors.New("unexpected read")
+		}, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := tc.InclusionProof(ctx, 3, 300); !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+		// A shared read would run on its own goroutine; let it run.
+		synctest.Wait()
+		select {
+		case <-read:
+			t.Error("started a tile read for a caller that was already cancelled")
+		default:
+		}
+	})
 }
 
 func TestTileCacheRejectsShortTiles(t *testing.T) {
@@ -268,8 +281,8 @@ func TestTileCacheRejectsShortTiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tc.InclusionProof(ctx, 3, 300); err == nil {
-		t.Fatal("expected an error for a truncated tile")
+	if _, err := tc.InclusionProof(ctx, 3, 300); err == nil || errors.Is(err, ErrTileReadPanic) {
+		t.Fatalf("got %v, want an error for a truncated tile", err)
 	}
 	truncate.Store(false)
 	if _, err := tc.InclusionProof(ctx, 3, 300); err != nil {
@@ -287,8 +300,8 @@ func TestTileCacheRejectsOversizedTiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tc.InclusionProof(ctx, 3, 300); err == nil {
-		t.Fatal("expected an error for an oversized tile")
+	if _, err := tc.InclusionProof(ctx, 3, 300); err == nil || errors.Is(err, ErrTileReadPanic) {
+		t.Fatalf("got %v, want an error for an oversized tile", err)
 	}
 }
 
@@ -326,8 +339,14 @@ func TestTileCacheRecoversFetchPanic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tc.InclusionProof(context.Background(), 3, 300); !errors.Is(err, ErrTileReadPanic) {
+	_, err = tc.InclusionProof(context.Background(), 3, 300)
+	if !errors.Is(err, ErrTileReadPanic) {
 		t.Fatalf("got error %v, want one wrapping ErrTileReadPanic", err)
+	}
+	// The panic value is logged once, where it's recovered, not handed to
+	// every waiter.
+	if strings.Contains(err.Error(), "boom") {
+		t.Errorf("error %q carries the panic value", err)
 	}
 }
 
@@ -361,29 +380,140 @@ func TestHashedTileNodes(t *testing.T) {
 	}
 }
 
-func TestTileCacheProofHashesDontShareCapacity(t *testing.T) {
+func TestTileCacheProofsAreCallerOwned(t *testing.T) {
 	ctx := context.Background()
 	tl := newTestLog(512)
 	tc, err := newTileCache(ctx, tl.ReadTile, 64)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := tc.InclusionProof(ctx, 0, 512)
+	// Index 0 at size 7 has a proof Rehash shortens; size 512 doesn't.
+	for _, c := range []struct{ index, size uint64 }{{0, 512}, {0, 7}} {
+		got, err := tc.InclusionProof(ctx, c.index, c.size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Appending to a hash must not run into the next one.
+		for i, h := range got {
+			if cap(h) != len(h) {
+				t.Fatalf("hash %d has capacity %d, length %d", i, cap(h), len(h))
+			}
+		}
+		// Overwrite every byte in place, including any slots past the end
+		// of the proof.
+		for _, h := range got[:cap(got)] {
+			for i := range h {
+				h[i] ^= 0xff
+			}
+		}
+	}
+	for _, c := range []struct{ index, size uint64 }{{0, 512}, {1, 512}, {2, 512}, {0, 7}, {1, 7}, {4, 7}} {
+		got, err := tc.InclusionProof(ctx, c.index, c.size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := (&testLogRef{tl}).proof(c.index, c.size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !equalHashes(got, want) {
+			t.Fatalf("index %d size %d: changing a returned proof changed the cache", c.index, c.size)
+		}
+	}
+}
+
+func TestTileCacheRetriesFailedRead(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		failures  int
+		err       error
+		wantReads int64
+		wantErr   bool
+	}{
+		{"transient", 2, errors.New("connection reset"), 3, false},
+		{"persistent", 5, errors.New("connection reset"), tileReadAttempts, true},
+		{"missing", 5, fmt.Errorf("no tile: %w", os.ErrNotExist), 1, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tl := newTestLog(3)
+				var reads atomic.Int64
+				tc, err := newTileCache(context.Background(), func(ctx context.Context, level, index uint64, p uint8) ([]byte, error) {
+					if reads.Add(1) <= int64(c.failures) {
+						return nil, c.err
+					}
+					return tl.ReadTile(ctx, level, index, p)
+				}, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = tc.InclusionProof(context.Background(), 2, 3)
+				if (err != nil) != c.wantErr {
+					t.Fatalf("got error %v, want error %v", err, c.wantErr)
+				}
+				if r := reads.Load(); r != c.wantReads {
+					t.Errorf("did %d reads, want %d", r, c.wantReads)
+				}
+			})
+		})
+	}
+}
+
+func TestTileCacheKeepsTilesForWholeProof(t *testing.T) {
+	// This proof visits tile 1/2.p/255, then 0/767.p/255, then 1/2.p/255
+	// again. With room for one tile, the LRU evicts the first before it's
+	// needed again; the proof must not read it twice.
+	const index, size = 195584, 196607
+	seen := map[tileKey]int{}
+	tc, err := newTileCache(context.Background(), func(_ context.Context, level, index uint64, p uint8) ([]byte, error) {
+		seen[tileKey{level, index, p}]++
+		w := int(p)
+		if w == 0 {
+			w = layout.TileWidth
+		}
+		return make([]byte, w*32), nil
+	}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = append(first[0], make([]byte, 64)...)
-	second, err := tc.InclusionProof(ctx, 2, 512)
-	if err != nil {
+	if _, err := tc.InclusionProof(context.Background(), index, size); err != nil {
 		t.Fatal(err)
 	}
-	want, err := (&testLogRef{tl}).proof(2, 512)
-	if err != nil {
-		t.Fatal(err)
+	if n := seen[tileKey{1, 2, 255}]; n != 1 {
+		t.Errorf("read tile 1/2.p/255 %d times, want 1", n)
 	}
-	if !equalHashes(second, want) {
-		t.Fatal("appending to a returned hash changed the cache")
+	for k, n := range seen {
+		if n != 1 {
+			t.Errorf("read tile %v %d times, want 1", k, n)
+		}
 	}
+}
+
+// TestTileCacheRetriesStalledRead checks that each attempt of a shared read
+// has its own timeout, so one stalled connection is retried rather than
+// failing everyone waiting on the read.
+func TestTileCacheRetriesStalledRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tl := newTestLog(3)
+		var reads atomic.Int64
+		tc, err := newTileCache(context.Background(), func(ctx context.Context, level, index uint64, p uint8) ([]byte, error) {
+			if reads.Add(1) == 1 {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return tl.ReadTile(ctx, level, index, p)
+		}, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := tc.InclusionProof(context.Background(), 2, 3); err != nil {
+			t.Fatal(err)
+		}
+		if d, want := time.Since(start), tileReadTimeout+tileReadRetryDelay; d != want {
+			t.Errorf("took %v, want %v", d, want)
+		}
+	})
 }
 
 type testLogRef struct{ tl *testLog }
@@ -437,10 +567,14 @@ func BenchmarkInclusionProof(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+	// Both variants walk the same spread of indices, whatever b.N each
+	// settles on: 40503 is coprime with size, so this visits every index in
+	// a scattered order.
+	index := func(i uint64) uint64 { return i * 40503 % size }
 	b.Run("ProofBuilderPerRequest", func(b *testing.B) {
 		for i := range b.N {
 			pb, _ := client.NewProofBuilder(ctx, size, fetch)
-			if _, err := pb.InclusionProof(ctx, uint64(i)%size); err != nil {
+			if _, err := pb.InclusionProof(ctx, index(uint64(i))); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -448,7 +582,7 @@ func BenchmarkInclusionProof(b *testing.B) {
 	b.Run("TileCache", func(b *testing.B) {
 		tc, _ := newTileCache(ctx, fetch, defaultTileCacheSize)
 		for i := range b.N {
-			if _, err := tc.InclusionProof(ctx, uint64(i)%size, size); err != nil {
+			if _, err := tc.InclusionProof(ctx, index(uint64(i)), size); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -458,7 +592,7 @@ func BenchmarkInclusionProof(b *testing.B) {
 		var n atomic.Uint64
 		b.RunParallel(func(pb *testing.PB) {
 			for pb.Next() {
-				if _, err := tc.InclusionProof(ctx, n.Add(1)%size, size); err != nil {
+				if _, err := tc.InclusionProof(ctx, index(n.Add(1)), size); err != nil {
 					b.Error(err)
 					return
 				}

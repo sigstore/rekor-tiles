@@ -214,7 +214,7 @@ func TestAddOrGet(t *testing.T) {
 			expectHashes:           [][]byte{otherLeaf, thirdLeaf},
 			expectCheckpoint:       cpSize3,
 			expectCheckpointCalled: true,
-			expectTileCalls:        2,
+			expectTileCalls:        4, // each failed shared read is tried tileReadAttempts times
 		},
 		{
 			name:      "duplicate tile read failure with checkpoint error preserves original error",
@@ -230,7 +230,7 @@ func TestAddOrGet(t *testing.T) {
 			},
 			expectErr:              "tile unavailable",
 			expectCheckpointCalled: true,
-			expectTileCalls:        1,
+			expectTileCalls:        3, // each failed shared read is tried tileReadAttempts times
 		},
 		{
 			name:      "duplicate unchanged checkpoint skips second proof build",
@@ -246,7 +246,7 @@ func TestAddOrGet(t *testing.T) {
 			},
 			expectErr:              "tile unavailable",
 			expectCheckpointCalled: true,
-			expectTileCalls:        1,
+			expectTileCalls:        3, // each failed shared read is tried tileReadAttempts times
 		},
 		{
 			name:      "duplicate retry failure surfaces retry error",
@@ -265,7 +265,7 @@ func TestAddOrGet(t *testing.T) {
 			},
 			expectErr:              "retry failure",
 			expectCheckpointCalled: true,
-			expectTileCalls:        2,
+			expectTileCalls:        6, // each failed shared read is tried tileReadAttempts times
 		},
 		{
 			name:      "duplicate canceled context does not retry",
@@ -298,7 +298,7 @@ func TestAddOrGet(t *testing.T) {
 			},
 			expectErr:              "tile unavailable",
 			expectCheckpointCalled: false,
-			expectTileCalls:        1,
+			expectTileCalls:        3, // each failed shared read is tried tileReadAttempts times
 		},
 	}
 
@@ -429,6 +429,38 @@ func TestAppendOptions(t *testing.T) {
 quorum o1`
 	_, err = WithWitnessing(ao, []byte(examplePolicy))
 	assert.NoError(t, err)
+}
+
+func TestAddPurgesTilesOnVerificationFailure(t *testing.T) {
+	ctx := t.Context()
+	entry := tessera.NewEntry([]byte("stuff"))
+	leafHash := entry.LeafHash()
+	otherLeaf := tessera.NewEntry([]byte("other")).LeafHash()
+	cp := append(logformat.Checkpoint{Origin: "test.origin", Size: 2, Hash: rfc6962.DefaultHasher.HashChildren(leafHash, otherLeaf)}.Marshal(), []byte("\n— test.origin AAAA\n")...)
+	// The first read returns a tile of the right size with a wrong hash in
+	// it; later reads are correct.
+	var reads atomic.Int32
+	readTile := func(_ context.Context, _, _ uint64, _ uint8) ([]byte, error) {
+		if reads.Add(1) == 1 {
+			return append(append([]byte{}, leafHash...), make([]byte, 32)...), nil
+		}
+		return append(append([]byte{}, leafHash...), otherLeaf...), nil
+	}
+	s := storage{
+		awaiter: tessera.NewPublicationAwaiter(ctx, func(context.Context) ([]byte, error) { return cp, nil }, 5*time.Millisecond),
+		addFn: func(context.Context, *tessera.Entry) tessera.IndexFuture {
+			return func() (tessera.Index, error) { return tessera.Index{Index: 0}, nil }
+		},
+		readTileFn: readTile,
+		proofs:     mustTileCache(t, readTile),
+	}
+	_, err := s.Add(ctx, entry)
+	var verifyErr InclusionProofVerificationError
+	require.ErrorAs(t, err, &verifyErr)
+	got, err := s.Add(ctx, entry)
+	require.NoError(t, err, "the bad tile stayed cached")
+	assert.Equal(t, [][]byte{otherLeaf}, got.InclusionProof.Hashes)
+	assert.Equal(t, int32(2), reads.Load())
 }
 
 func hexDecodeOrDie(t *testing.T, text string) []byte {

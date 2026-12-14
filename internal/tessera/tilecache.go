@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"runtime/debug"
 	"time"
 
@@ -36,16 +37,28 @@ import (
 // inclusion proofs. A full hashed tile is one 16 KiB buffer (510 node hashes),
 // so the default is about 8 MiB at most.
 //
-// Proofs are only built for entries the newest checkpoint just added, so the
-// working set is the level-0 tiles they span (one per 256 entries) plus one
-// path of tiles above them. 512 tiles covers checkpoints of up to about 120,000
-// entries; past that, tiles are evicted before every request has used them and
-// reads climb steeply.
+// For entries being added, proofs are built at the checkpoint that just
+// published them, so the working set is the level-0 tiles they span (one per
+// 256 entries) plus the few upper-level tiles above them: about 474 tiles for
+// a 120,000-entry checkpoint in BenchmarkTileCacheMovingTree, which 512 holds.
+// A checkpoint that needs more tiles than the cache holds evicts them before
+// every request has used them, and reads climb steeply: at 256 tiles, that
+// replay went from 0.004 to 0.47 reads per entry. Proofs for duplicates
+// (AddOrGet) can touch old tiles anywhere in the log; those share the cache
+// and can push out hot tiles.
 const defaultTileCacheSize = 512
 
-// tileReadTimeout bounds a tile read shared between requests. It doesn't
-// inherit any one request's deadline, so it needs its own.
-const tileReadTimeout = 30 * time.Second
+// A shared read is tried up to tileReadAttempts times, each attempt bounded
+// by tileReadTimeout, with a backoff of tileReadRetryDelay, doubling, between
+// them. Every request waiting on the read gets its result, so one transient
+// error or stalled connection would otherwise fail all of them, where
+// separate reads would have failed one. The read doesn't inherit any one
+// request's deadline, so it needs its own.
+const (
+	tileReadAttempts   = 3
+	tileReadTimeout    = 5 * time.Second
+	tileReadRetryDelay = 25 * time.Millisecond
+)
 
 type tileKey struct {
 	level, index uint64
@@ -171,17 +184,15 @@ func (t *tileCache) tile(ctx context.Context, level, index uint64, p uint8) (*ha
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("recovered from panic reading tile", "level", level, "index", index, "p", p, "panic", r, "stack", debug.Stack())
-				ht, err = nil, fmt.Errorf("reading tile level %d index %d p %d: %w: %v", level, index, p, ErrTileReadPanic, r)
+				// The panic value is logged here, once, rather than
+				// handed to every waiter.
+				ht, err = nil, fmt.Errorf("reading tile level %d index %d p %d: %w", level, index, p, ErrTileReadPanic)
 			}
 		}()
 		if ht, ok := t.cache.Get(k); ok {
 			return ht, nil
 		}
-		// The read is shared, so it doesn't use any one caller's context: a
-		// cancelled request mustn't fail the others waiting on this tile.
-		rctx, cancel := context.WithTimeout(t.ctx, tileReadTimeout)
-		defer cancel()
-		raw, err := t.fetch(rctx, level, index, p)
+		raw, err := t.read(level, index, p)
 		if err != nil {
 			return nil, fmt.Errorf("reading tile level %d index %d p %d: %w", level, index, p, err)
 		}
@@ -205,6 +216,35 @@ func (t *tileCache) tile(ctx context.Context, level, index uint64, p uint8) (*ha
 	return v.(*hashedTile), nil
 }
 
+// read fetches a tile for a shared read, retrying failures. It runs under the
+// storage's context rather than any one caller's: a cancelled request mustn't
+// fail the others waiting on this tile.
+func (t *tileCache) read(level, index uint64, p uint8) ([]byte, error) {
+	for attempt := 1; ; attempt++ {
+		ctx, cancel := context.WithTimeout(t.ctx, tileReadTimeout)
+		raw, err := t.fetch(ctx, level, index, p)
+		cancel()
+		switch {
+		case err == nil:
+			return raw, nil
+		case t.ctx.Err() != nil:
+			return nil, errors.Join(t.ctx.Err(), err)
+		case attempt == tileReadAttempts,
+			// A missing tile won't appear by retrying: it's a partial tile
+			// storage has replaced, and the caller needs a newer
+			// checkpoint. (Not every driver reports it as os.ErrNotExist.)
+			errors.Is(err, os.ErrNotExist),
+			errors.Is(err, context.Canceled):
+			return nil, err
+		}
+		select {
+		case <-time.After(tileReadRetryDelay << (attempt - 1)):
+		case <-t.ctx.Done():
+			return nil, errors.Join(t.ctx.Err(), err)
+		}
+	}
+}
+
 // InclusionProof returns the inclusion proof for the leaf at index in the tree
 // of the given size. It is equivalent to client.ProofBuilder.InclusionProof.
 func (t *tileCache) InclusionProof(ctx context.Context, index, size uint64) ([][]byte, error) {
@@ -213,19 +253,29 @@ func (t *tileCache) InclusionProof(ctx context.Context, index, size uint64) ([][
 		return nil, fmt.Errorf("calculating inclusion proof node list: %w", err)
 	}
 	hashes := make([][]byte, 0, len(nodes.IDs))
-	// Consecutive nodes usually fall in the same tile; look each tile up once
-	// rather than taking the LRU's lock for every node.
-	var (
-		lastKey tileKey
-		ht      *hashedTile
-	)
+	// Keep each tile for the whole proof: a proof can come back to a tile
+	// after visiting another, and by then the LRU may have evicted it and
+	// storage may have dropped a partial tile. A proof spans a few tiles.
+	type proofTile struct {
+		key tileKey
+		ht  *hashedTile
+	}
+	tiles := make([]proofTile, 0, 8)
 	for _, id := range nodes.IDs {
 		tileLevel, tileIndex, nodeLevel, nodeIndex := layout.NodeCoordsToTileAddress(uint64(id.Level), id.Index)
-		if k := (tileKey{tileLevel, tileIndex, layout.PartialTileSize(tileLevel, tileIndex, size)}); ht == nil || k != lastKey {
+		k := tileKey{tileLevel, tileIndex, layout.PartialTileSize(tileLevel, tileIndex, size)}
+		var ht *hashedTile
+		for _, pt := range tiles {
+			if pt.key == k {
+				ht = pt.ht
+				break
+			}
+		}
+		if ht == nil {
 			if ht, err = t.tile(ctx, k.level, k.index, k.p); err != nil {
 				return nil, err
 			}
-			lastKey = k
+			tiles = append(tiles, proofTile{k, ht})
 		}
 		h, ok := ht.node(nodeLevel, nodeIndex)
 		if !ok {
@@ -237,5 +287,21 @@ func (t *tileCache) InclusionProof(ctx context.Context, index, size uint64) ([][
 	if err != nil {
 		return nil, fmt.Errorf("rehashing proof: %w", err)
 	}
-	return hashes, nil
+	// Rehash passes most hashes through as slices of the cached tiles, and
+	// shortens the slice in place, leaving cached hashes past its end. Copy
+	// into new slices so the caller owns the proof and can't change the cache.
+	out := make([][]byte, len(hashes))
+	buf := make([]byte, 0, len(hashes)*sha256.Size)
+	for i, h := range hashes {
+		buf = append(buf, h...)
+		out[i] = buf[len(buf)-len(h) : len(buf) : len(buf)]
+	}
+	return out, nil
+}
+
+// Purge empties the cache. Call it when a proof fails verification: that
+// should never happen, but if storage served a tile with a wrong hash, a full
+// tile would otherwise stay cached and fail every proof that uses it.
+func (t *tileCache) Purge() {
+	t.cache.Purge()
 }

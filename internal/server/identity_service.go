@@ -88,8 +88,9 @@ func (s *IdentityServer) CreateEntry(ctx context.Context, req *pb.IdentityReques
 	}
 	if errors.Is(err, tessera.ErrTileReadPanic) {
 		// Recovered off the request goroutine, so the gRPC panic handler
-		// never sees it.
+		// never sees it; count it and answer as that handler would.
 		getMetrics().panicsTotal.Inc()
+		return nil, status.Errorf(codes.Internal, "internal server error")
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "failed to integrate entry", "error", err.Error())

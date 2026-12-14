@@ -169,7 +169,9 @@ func (s *storage) add(ctx context.Context, entry *tessera.Entry, resolveDup bool
 	}
 	inclusionProof, err := s.buildProof(ctx, idx, checkpointBody, entry.LeafHash())
 	if err != nil && dup && s.readCheckpointFn != nil && ctx.Err() == nil {
-		if _, isVerifyErr := errors.AsType[InclusionProofVerificationError](err); !isVerifyErr {
+		// A recovered panic isn't a stale tile, and retrying would hide it from
+		// the caller's panic metric.
+		if _, isVerifyErr := errors.AsType[InclusionProofVerificationError](err); !isVerifyErr && !errors.Is(err, ErrTileReadPanic) {
 			// The cached checkpoint from PublicationAwaiter may reference a partial tile
 			// that was since garbage-collected; retry once with a freshly fetched checkpoint.
 			// TODO(https://github.com/sigstore/rekor-tiles/issues/1067)
@@ -228,6 +230,7 @@ func (s *storage) buildProof(ctx context.Context, idx *safeint.SafeInt64, signed
 		return nil, fmt.Errorf("invalid tree size: %d", checkpoint.Size)
 	}
 	if err := proof.VerifyInclusion(rfc6962.DefaultHasher, idx.U(), safeCheckpointSize.U(), leafHash, inclusionProof, checkpoint.Hash); err != nil {
+		s.proofs.Purge()
 		return nil, InclusionProofVerificationError{idx.U(), err}
 	}
 	return &rekor_pb.InclusionProof{
