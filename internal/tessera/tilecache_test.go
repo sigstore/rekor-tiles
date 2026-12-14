@@ -580,7 +580,7 @@ func BenchmarkInclusionProof(b *testing.B) {
 		}
 	})
 	b.Run("TileCache", func(b *testing.B) {
-		tc, _ := newTileCache(ctx, fetch, defaultTileCacheSize)
+		tc, _ := newTileCache(ctx, fetch, RecommendedTileCacheSize)
 		for i := range b.N {
 			if _, err := tc.InclusionProof(ctx, index(uint64(i)), size); err != nil {
 				b.Fatal(err)
@@ -588,7 +588,7 @@ func BenchmarkInclusionProof(b *testing.B) {
 		}
 	})
 	b.Run("TileCacheParallel", func(b *testing.B) {
-		tc, _ := newTileCache(ctx, fetch, defaultTileCacheSize)
+		tc, _ := newTileCache(ctx, fetch, RecommendedTileCacheSize)
 		var n atomic.Uint64
 		b.RunParallel(func(pb *testing.PB) {
 			for pb.Next() {
@@ -625,7 +625,7 @@ func BenchmarkNewHashedTile(b *testing.B) {
 // BenchmarkTileCacheRetainedHeap fills a cache with full tiles and reports the
 // heap they keep alive once garbage is collected.
 func BenchmarkTileCacheRetainedHeap(b *testing.B) {
-	for _, size := range []int{defaultTileCacheSize} {
+	for _, size := range []int{RecommendedTileCacheSize} {
 		b.Run(fmt.Sprintf("tiles=%d", size), func(b *testing.B) {
 			var perTile float64
 			for b.Loop() {
@@ -659,7 +659,7 @@ func BenchmarkTileCacheRetainedHeap(b *testing.B) {
 func BenchmarkTileCacheMovingTree(b *testing.B) {
 	const checkpoints = 10
 	for _, batch := range []uint64{6000, 120000} {
-		for _, size := range []int{defaultTileCacheSize} {
+		for _, size := range []int{RecommendedTileCacheSize} {
 			b.Run(fmt.Sprintf("batch=%d/tiles=%d", batch, size), func(b *testing.B) {
 				var reads atomic.Int64
 				fetch := func(_ context.Context, _, _ uint64, p uint8) ([]byte, error) {

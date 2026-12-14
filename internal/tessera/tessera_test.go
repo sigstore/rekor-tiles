@@ -103,6 +103,12 @@ gb/AnEEsBNpTobDduU3OSNaiTp6liYf31FoE6AB/s8o=
 	}
 }
 
+func TestNewStorageRejectsNegativeTileCacheSize(t *testing.T) {
+	if _, _, err := NewStorage(t.Context(), "test.origin", nil, nil, -1); err == nil {
+		t.Fatal("expected an error for a negative tile cache size")
+	}
+}
+
 func TestAddOrGet(t *testing.T) {
 	ctx := context.Background()
 	entry := tessera.NewEntry([]byte("stuff"))
@@ -302,66 +308,73 @@ func TestAddOrGet(t *testing.T) {
 		},
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			testCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			var readTileCalls atomic.Int32
-			readTileFn := test.readTileFn
-			if readTileFn != nil {
-				orig := readTileFn
-				readTileFn = func(ctx context.Context, l, i uint64, p uint8) ([]byte, error) {
-					readTileCalls.Add(1)
-					if test.cancelOnTileRead {
-						cancel()
+	// Proofs come from the tile cache if it's enabled, and from storage if
+	// not. Tile read counts include the cache's retries, so they're only
+	// checked with the cache.
+	for _, cached := range []bool{true, false} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s/cached=%v", test.name, cached), func(t *testing.T) {
+				testCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				var readTileCalls atomic.Int32
+				readTileFn := test.readTileFn
+				if readTileFn != nil {
+					orig := readTileFn
+					readTileFn = func(ctx context.Context, l, i uint64, p uint8) ([]byte, error) {
+						readTileCalls.Add(1)
+						if test.cancelOnTileRead {
+							cancel()
+						}
+						return orig(ctx, l, i, p)
 					}
-					return orig(ctx, l, i, p)
 				}
-			}
-			var readCheckpointCalled bool
-			readCheckpointFn := test.readCheckpointFn
-			if readCheckpointFn != nil {
-				orig := readCheckpointFn
-				readCheckpointFn = func(ctx context.Context) ([]byte, error) {
-					readCheckpointCalled = true
-					return orig(ctx)
+				var readCheckpointCalled bool
+				readCheckpointFn := test.readCheckpointFn
+				if readCheckpointFn != nil {
+					orig := readCheckpointFn
+					readCheckpointFn = func(ctx context.Context) ([]byte, error) {
+						readCheckpointCalled = true
+						return orig(ctx)
+					}
 				}
-			}
-			s := storage{
-				awaiter: tessera.NewPublicationAwaiter(testCtx, func(_ context.Context) ([]byte, error) {
-					return test.initialCP, nil
-				}, 5*time.Millisecond),
-				addFn:            test.addFn,
-				readTileFn:       readTileFn,
-				readCheckpointFn: readCheckpointFn,
-				proofs:           mustTileCache(t, readTileFn),
-			}
-			got, gotDup, gotErr := s.AddOrGet(testCtx, entry)
-			if test.readCheckpointFn != nil {
-				assert.Equal(t, test.expectCheckpointCalled, readCheckpointCalled)
-			}
-			if test.expectTileCalls > 0 {
-				assert.Equal(t, int32(test.expectTileCalls), readTileCalls.Load())
-			}
-			if test.expectErr != "" {
-				require.ErrorContains(t, gotErr, test.expectErr)
-				assert.Nil(t, got)
-				assert.False(t, gotDup)
-				if test.expectVerifyErr {
-					var verifyErr InclusionProofVerificationError
-					assert.ErrorAs(t, gotErr, &verifyErr)
+				s := storage{
+					awaiter: tessera.NewPublicationAwaiter(testCtx, func(_ context.Context) ([]byte, error) {
+						return test.initialCP, nil
+					}, 5*time.Millisecond),
+					addFn:            test.addFn,
+					readTileFn:       readTileFn,
+					readCheckpointFn: readCheckpointFn,
 				}
-				return
-			}
-			require.NoError(t, gotErr)
-			assert.Equal(t, test.expectDup, gotDup)
-			assert.Equal(t, int64(0), got.LogIndex)
-			assert.Equal(t, test.expectTreeSize, got.InclusionProof.TreeSize)
-			assert.Equal(t, test.expectHash, got.InclusionProof.RootHash)
-			assert.Equal(t, test.expectHashes, got.InclusionProof.Hashes)
-			assert.Equal(t, string(test.expectCheckpoint), got.InclusionProof.Checkpoint.Envelope)
-			assert.Equal(t, entry.Data(), got.CanonicalizedBody)
-		})
+				if cached {
+					s.proofs = mustTileCache(t, readTileFn)
+				}
+				got, gotDup, gotErr := s.AddOrGet(testCtx, entry)
+				if test.readCheckpointFn != nil {
+					assert.Equal(t, test.expectCheckpointCalled, readCheckpointCalled)
+				}
+				if cached && test.expectTileCalls > 0 {
+					assert.Equal(t, int32(test.expectTileCalls), readTileCalls.Load())
+				}
+				if test.expectErr != "" {
+					require.ErrorContains(t, gotErr, test.expectErr)
+					assert.Nil(t, got)
+					assert.False(t, gotDup)
+					if test.expectVerifyErr {
+						var verifyErr InclusionProofVerificationError
+						assert.ErrorAs(t, gotErr, &verifyErr)
+					}
+					return
+				}
+				require.NoError(t, gotErr)
+				assert.Equal(t, test.expectDup, gotDup)
+				assert.Equal(t, int64(0), got.LogIndex)
+				assert.Equal(t, test.expectTreeSize, got.InclusionProof.TreeSize)
+				assert.Equal(t, test.expectHash, got.InclusionProof.RootHash)
+				assert.Equal(t, test.expectHashes, got.InclusionProof.Hashes)
+				assert.Equal(t, string(test.expectCheckpoint), got.InclusionProof.Checkpoint.Envelope)
+				assert.Equal(t, entry.Data(), got.CanonicalizedBody)
+			})
+		}
 	}
 }
 
@@ -473,7 +486,7 @@ func hexDecodeOrDie(t *testing.T, text string) []byte {
 
 func mustTileCache(t *testing.T, fetch client.TileFetcherFunc) *tileCache {
 	t.Helper()
-	tc, err := newTileCache(context.Background(), fetch, defaultTileCacheSize)
+	tc, err := newTileCache(context.Background(), fetch, RecommendedTileCacheSize)
 	if err != nil {
 		t.Fatal(err)
 	}

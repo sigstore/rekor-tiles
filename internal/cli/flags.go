@@ -70,6 +70,7 @@ func initialize(serveCmd *cobra.Command, allowedSigningAlgorithms []v1.PublicKey
 	serveCmd.Flags().Duration("batch-max-age", tessera.DefaultBatchMaxAge, "the maximum amount of time a batch of entries will wait before being sent to the sequencer")
 	serveCmd.Flags().Duration("checkpoint-interval", tessera.DefaultCheckpointInterval, "the frequency at which a checkpoint will be published")
 	serveCmd.Flags().Uint("pushback-max-outstanding", tessera.DefaultPushbackMaxOutstanding, "the maximum number of 'in-flight' add requests")
+	serveCmd.Flags().Int("tile-cache-size", 0, fmt.Sprintf("the number of hashed tiles to cache in memory for building inclusion proofs, shared between requests; 0 disables the cache and builds each proof from storage; recommend %d (about 8 MiB)", tessera.RecommendedTileCacheSize))
 	serveCmd.Flags().Duration("tlog-timeout", 30*time.Second, "timeout for terminating the tiles log queue")
 
 	// antispam configs

@@ -33,9 +33,9 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// defaultTileCacheSize is the number of hashed tiles kept for building
-// inclusion proofs. A full hashed tile is one 16 KiB buffer (510 node hashes),
-// so the default is about 8 MiB at most.
+// RecommendedTileCacheSize is the recommended number of hashed tiles to keep
+// for building inclusion proofs. A full hashed tile is one 16 KiB buffer (510 node hashes),
+// so this is about 8 MiB at most.
 //
 // For entries being added, proofs are built at the checkpoint that just
 // published them, so the working set is the level-0 tiles they span (one per
@@ -46,7 +46,7 @@ import (
 // replay went from 0.004 to 0.47 reads per entry. Proofs for duplicates
 // (AddOrGet) can touch old tiles anywhere in the log; those share the cache
 // and can push out hot tiles.
-const defaultTileCacheSize = 512
+const RecommendedTileCacheSize = 512
 
 // A shared read is tried up to tileReadAttempts times, each attempt bounded
 // by tileReadTimeout, with a backoff of tileReadRetryDelay, doubling, between

@@ -123,15 +123,23 @@ func WithWitnessing(opts *tessera.AppendOptions, witnessPolicy []byte) (*tessera
 }
 
 // NewStorage creates a Tessera storage object for the provided driver and signer.
+// tileCacheSize is the number of hashed tiles to cache for building inclusion
+// proofs; 0 builds each proof from storage, and RecommendedTileCacheSize is
+// the recommended size otherwise.
 // Returns the storage object and a function that must be called when shutting down the server.
-func NewStorage(ctx context.Context, origin string, driver tessera.Driver, appendOptions *tessera.AppendOptions) (Storage, func(context.Context) error, error) {
+func NewStorage(ctx context.Context, origin string, driver tessera.Driver, appendOptions *tessera.AppendOptions, tileCacheSize int) (Storage, func(context.Context) error, error) {
+	if tileCacheSize < 0 {
+		return nil, nil, fmt.Errorf("tile cache size must not be negative, got %d", tileCacheSize)
+	}
 	appender, shutdown, reader, err := tessera.NewAppender(ctx, driver, appendOptions)
 	if err != nil {
 		return nil, nil, fmt.Errorf("getting tessera appender: %w", err)
 	}
-	proofs, err := newTileCache(ctx, reader.ReadTile, defaultTileCacheSize)
-	if err != nil {
-		return nil, nil, errors.Join(err, shutdown(ctx))
+	var proofs *tileCache
+	if tileCacheSize > 0 {
+		if proofs, err = newTileCache(ctx, reader.ReadTile, tileCacheSize); err != nil {
+			return nil, nil, errors.Join(err, shutdown(ctx))
+		}
 	}
 	slog.Info("starting Tessera sequencer")
 	awaiter := tessera.NewPublicationAwaiter(ctx, reader.ReadCheckpoint, 1*time.Second)
@@ -221,7 +229,7 @@ func (s *storage) buildProof(ctx context.Context, idx *safeint.SafeInt64, signed
 	if err != nil {
 		return nil, fmt.Errorf("unmarshalling checkpoint: %w", err)
 	}
-	inclusionProof, err := s.proofs.InclusionProof(ctx, idx.U(), checkpoint.Size)
+	inclusionProof, err := s.inclusionProof(ctx, idx.U(), checkpoint.Size)
 	if err != nil {
 		return nil, fmt.Errorf("generating inclusion proof: %w", err)
 	}
@@ -230,7 +238,9 @@ func (s *storage) buildProof(ctx context.Context, idx *safeint.SafeInt64, signed
 		return nil, fmt.Errorf("invalid tree size: %d", checkpoint.Size)
 	}
 	if err := proof.VerifyInclusion(rfc6962.DefaultHasher, idx.U(), safeCheckpointSize.U(), leafHash, inclusionProof, checkpoint.Hash); err != nil {
-		s.proofs.Purge()
+		if s.proofs != nil {
+			s.proofs.Purge()
+		}
 		return nil, InclusionProofVerificationError{idx.U(), err}
 	}
 	return &rekor_pb.InclusionProof{
@@ -242,6 +252,19 @@ func (s *storage) buildProof(ctx context.Context, idx *safeint.SafeInt64, signed
 			Envelope: string(signedCheckpoint),
 		},
 	}, nil
+}
+
+// inclusionProof builds the inclusion proof for index at size from the tile
+// cache, or from storage if there's no cache.
+func (s *storage) inclusionProof(ctx context.Context, index, size uint64) ([][]byte, error) {
+	if s.proofs != nil {
+		return s.proofs.InclusionProof(ctx, index, size)
+	}
+	proofBuilder, err := client.NewProofBuilder(ctx, size, s.ReadTile)
+	if err != nil {
+		return nil, fmt.Errorf("new proof builder: %w", err)
+	}
+	return proofBuilder.InclusionProof(ctx, index)
 }
 
 func unmarshalCheckpoint(checkpointBody []byte) (logformat.Checkpoint, error) {

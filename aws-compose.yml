@@ -84,6 +84,7 @@ services:
       - "--request-response-logging=true"
       - "--persistent-antispam"
       - "--witness-policy-path=/witness/policy.yaml"
+      - "--tile-cache-size=512"
     ports:
       - "3004:3000" # http port
       - "3002:3001" # grpc port

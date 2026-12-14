@@ -137,7 +137,7 @@ var serveCmd = &cobra.Command{
 					os.Exit(1)
 				}
 			}
-			tesseraStorage, shutdownFn, err = tessera.NewStorage(ctx, viper.GetString("hostname"), tesseraDriver, appendOptions)
+			tesseraStorage, shutdownFn, err = tessera.NewStorage(ctx, viper.GetString("hostname"), tesseraDriver, appendOptions, viper.GetInt("tile-cache-size"))
 			if err != nil {
 				slog.Error("failed to initialize tessera storage", "error", err)
 				os.Exit(1)
