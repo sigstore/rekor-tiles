@@ -17,22 +17,28 @@ package tessera
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/transparency-dev/merkle/proof"
 	"github.com/transparency-dev/merkle/rfc6962"
-	"github.com/transparency-dev/tessera/api"
 	"github.com/transparency-dev/tessera/api/layout"
 	"github.com/transparency-dev/tessera/client"
 	"golang.org/x/sync/singleflight"
 )
 
 // defaultTileCacheSize is the number of hashed tiles kept for building
-// inclusion proofs. A full hashed tile holds 510 node hashes (about 16 KiB of
-// hashes plus slice headers), so the default is roughly 30 MiB at most.
-const defaultTileCacheSize = 1024
+// inclusion proofs. A full hashed tile is one 16 KiB buffer (510 node hashes),
+// so the default is about 8 MiB at most.
+//
+// Proofs are only built for entries the newest checkpoint just added, so the
+// working set is the level-0 tiles they span (one per 256 entries) plus one
+// path of tiles above them. 512 tiles covers checkpoints of up to about 120,000
+// entries; past that, tiles are evicted before every request has used them and
+// reads climb steeply.
+const defaultTileCacheSize = 512
 
 // tileReadTimeout bounds a tile read shared between requests. It doesn't
 // inherit any one request's deadline, so it needs its own.
@@ -43,46 +49,73 @@ type tileKey struct {
 	p            uint8
 }
 
-// hashedTile holds every node hash within one tile: levels[0] is the tile's
-// leaf row as stored, and levels[k] holds the hashes of the complete subtrees
-// of height k above it, for k < layout.TileHeight. (The tile's root belongs to
-// the tile above.) The hashes are shared between requests and must not be
-// modified.
+// hashedTile holds every node hash within one tile in a single buffer: the
+// tile's leaf row as stored, then the hashes of the complete subtrees of each
+// height above it, up to layout.TileHeight-1. (The tile's root belongs to the
+// tile above.) One buffer instead of a slice per hash keeps a full tile at 16
+// KiB in two allocations, and doesn't pin the buffer the tile was read into.
+// The hashes are shared between requests and must not be modified.
 type hashedTile struct {
-	levels [][][]byte
+	buf []byte
+	// start[k] is the index, in hashes, of the first node at height k within
+	// buf; height k holds start[k+1]-start[k] nodes. Heights at or above
+	// heights are empty.
+	start   [layout.TileHeight + 1]uint64
+	heights uint
 }
 
 // newHashedTile parses and hashes a tile read for partial width p (0 for a
 // full tile). The tile must hold at least the width asked for, and at most a
 // full tile, so a truncated read is rejected rather than cached.
 func newHashedTile(raw []byte, p uint8) (*hashedTile, error) {
-	var t api.HashTile
-	if err := t.UnmarshalText(raw); err != nil {
-		return nil, fmt.Errorf("parsing tile: %w", err)
+	if len(raw)%sha256.Size != 0 {
+		return nil, fmt.Errorf("parsing tile: %d bytes is not a multiple of %d", len(raw), sha256.Size)
 	}
 	want := layout.TileWidth
 	if p > 0 {
 		want = int(p)
 	}
-	if n := len(t.Nodes); n < want || n > layout.TileWidth {
+	if n := len(raw) / sha256.Size; n < want || n > layout.TileWidth {
 		return nil, fmt.Errorf("tile has %d hashes, want %d to %d", n, want, layout.TileWidth)
 	}
-	for i, h := range t.Nodes {
-		// Clip capacity so an append to a returned hash can't overwrite
-		// the next one in the shared buffer.
-		t.Nodes[i] = h[:len(h):len(h)]
-	}
-	levels := make([][][]byte, 1, layout.TileHeight)
-	levels[0] = t.Nodes
-	for cur := t.Nodes; len(cur) > 1 && len(levels) < layout.TileHeight; {
-		next := make([][]byte, len(cur)/2)
-		for i := range next {
-			next[i] = rfc6962.DefaultHasher.HashChildren(cur[2*i], cur[2*i+1])
+	t := &hashedTile{}
+	var total uint64
+	for w := uint64(len(raw)) / sha256.Size; ; w /= 2 {
+		t.start[t.heights] = total
+		total += w
+		t.heights++
+		if w <= 1 || t.heights == layout.TileHeight {
+			break
 		}
-		levels = append(levels, next)
-		cur = next
 	}
-	return &hashedTile{levels: levels}, nil
+	for k := t.heights; k <= layout.TileHeight; k++ {
+		t.start[k] = total
+	}
+	t.buf = make([]byte, total*sha256.Size)
+	copy(t.buf, raw)
+	// RFC 6962 interior node: SHA-256(0x01 || left || right), written in place.
+	var in [1 + 2*sha256.Size]byte
+	in[0] = rfc6962.RFC6962NodeHashPrefix
+	for k := uint(1); k < t.heights; k++ {
+		below, at := t.start[k-1], t.start[k]
+		for i := range t.start[k+1] - at {
+			copy(in[1:], t.buf[(below+2*i)*sha256.Size:(below+2*i+2)*sha256.Size])
+			h := sha256.Sum256(in[:])
+			copy(t.buf[(at+i)*sha256.Size:], h[:])
+		}
+	}
+	return t, nil
+}
+
+// node returns the hash of the node at height level and index within the
+// tile, or false if the tile doesn't hold it. The returned slice's capacity is
+// clipped so an append to it can't overwrite the next hash.
+func (t *hashedTile) node(level uint, index uint64) ([]byte, bool) {
+	if level >= t.heights || index >= t.start[level+1]-t.start[level] {
+		return nil, false
+	}
+	o := (t.start[level] + index) * sha256.Size
+	return t.buf[o : o+sha256.Size : o+sha256.Size], true
 }
 
 // tileCache builds inclusion proofs from tiles shared between CreateEntry
@@ -185,10 +218,11 @@ func (t *tileCache) InclusionProof(ctx context.Context, index, size uint64) ([][
 			}
 			lastKey = k
 		}
-		if nodeLevel >= uint(len(ht.levels)) || nodeIndex >= uint64(len(ht.levels[nodeLevel])) {
+		h, ok := ht.node(nodeLevel, nodeIndex)
+		if !ok {
 			return nil, fmt.Errorf("node level %d index %d not in tile level %d index %d", id.Level, id.Index, tileLevel, tileIndex)
 		}
-		hashes = append(hashes, ht.levels[nodeLevel][nodeIndex])
+		hashes = append(hashes, h)
 	}
 	hashes, err = nodes.Rehash(hashes, rfc6962.DefaultHasher.HashChildren)
 	if err != nil {

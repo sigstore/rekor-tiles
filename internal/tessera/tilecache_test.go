@@ -20,7 +20,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -329,6 +331,36 @@ func TestTileCacheRecoversFetchPanic(t *testing.T) {
 	}
 }
 
+// TestHashedTileNodes checks every node of a level-0 tile of every width
+// against hashes computed straight from the leaves.
+func TestHashedTileNodes(t *testing.T) {
+	tl := newTestLog(layout.TileWidth)
+	for w := 1; w <= layout.TileWidth; w++ {
+		p := uint8(w) // 256 wraps to 0, a full tile
+		raw, err := tl.ReadTile(context.Background(), 0, 0, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ht, err := newHashedTile(raw, p)
+		if err != nil {
+			t.Fatalf("width %d: %v", w, err)
+		}
+		for level := range uint(layout.TileHeight) {
+			for i := range uint64(layout.TileWidth) {
+				got, ok := ht.node(level, i)
+				// A node is in the tile if its whole subtree lies within
+				// the first w leaves.
+				if want := (i+1)<<level <= uint64(w); ok != want {
+					t.Fatalf("width %d: node(%d, %d) present = %v, want %v", w, level, i, ok, want)
+				}
+				if ok && !bytes.Equal(got, tl.node(uint64(level), i)) {
+					t.Fatalf("width %d: node(%d, %d) has the wrong hash", w, level, i)
+				}
+			}
+		}
+	}
+}
+
 func TestTileCacheProofHashesDontShareCapacity(t *testing.T) {
 	ctx := context.Background()
 	tl := newTestLog(512)
@@ -433,4 +465,95 @@ func BenchmarkInclusionProof(b *testing.B) {
 			}
 		})
 	})
+}
+
+// synthTile returns a tile of w random hashes, read the way the storage
+// drivers read it (io.ReadAll), so the buffer's spare capacity is realistic.
+func synthTile(w int) []byte {
+	b := make([]byte, w*32)
+	for i := range b {
+		b[i] = byte(rand.Uint32())
+	}
+	raw, _ := io.ReadAll(bytes.NewReader(b))
+	return raw
+}
+
+func BenchmarkNewHashedTile(b *testing.B) {
+	raw := synthTile(layout.TileWidth)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := newHashedTile(raw, 0); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkTileCacheRetainedHeap fills a cache with full tiles and reports the
+// heap they keep alive once garbage is collected.
+func BenchmarkTileCacheRetainedHeap(b *testing.B) {
+	for _, size := range []int{defaultTileCacheSize} {
+		b.Run(fmt.Sprintf("tiles=%d", size), func(b *testing.B) {
+			var perTile float64
+			for b.Loop() {
+				fetch := func(context.Context, uint64, uint64, uint8) ([]byte, error) {
+					return synthTile(layout.TileWidth), nil
+				}
+				var before, after runtime.MemStats
+				runtime.GC()
+				runtime.ReadMemStats(&before)
+				tc, _ := newTileCache(context.Background(), fetch, size)
+				for i := range size {
+					if _, err := tc.tile(context.Background(), 0, uint64(i), 0); err != nil {
+						b.Fatal(err)
+					}
+				}
+				runtime.GC()
+				runtime.ReadMemStats(&after)
+				runtime.KeepAlive(tc)
+				perTile = float64(after.HeapAlloc-before.HeapAlloc) / float64(size)
+			}
+			b.ReportMetric(perTile, "B/tile")
+			b.ReportMetric(perTile*float64(size)/(1<<20), "MiB/cache")
+		})
+	}
+}
+
+// BenchmarkTileCacheMovingTree replays a growing log: each checkpoint adds
+// batch entries, and a proof is built for every new entry at the new size, in
+// random order to stand in for concurrent requests. It reports tile reads per
+// entry, so a cache too small for the working set shows up as re-reads.
+func BenchmarkTileCacheMovingTree(b *testing.B) {
+	const checkpoints = 10
+	for _, batch := range []uint64{6000, 120000} {
+		for _, size := range []int{defaultTileCacheSize} {
+			b.Run(fmt.Sprintf("batch=%d/tiles=%d", batch, size), func(b *testing.B) {
+				var reads atomic.Int64
+				fetch := func(_ context.Context, _, _ uint64, p uint8) ([]byte, error) {
+					reads.Add(1)
+					w := int(p)
+					if w == 0 {
+						w = layout.TileWidth
+					}
+					return make([]byte, w*32), nil
+				}
+				var entries uint64
+				for b.Loop() {
+					tc, _ := newTileCache(context.Background(), fetch, size)
+					treeSize := uint64(10_000_000)
+					for range checkpoints {
+						next := treeSize + batch
+						order := rand.Perm(int(batch))
+						for _, o := range order {
+							if _, err := tc.InclusionProof(context.Background(), treeSize+uint64(o), next); err != nil {
+								b.Fatal(err)
+							}
+						}
+						entries += batch
+						treeSize = next
+					}
+				}
+				b.ReportMetric(float64(reads.Load())/float64(entries), "reads/entry")
+			})
+		}
+	}
 }
