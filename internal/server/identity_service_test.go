@@ -182,6 +182,7 @@ func TestCreateIdentityEntry(t *testing.T) {
 		isDup             bool
 		expectError       error
 		expectedCode      codes.Code
+		expectPanicMetric bool
 		expectedExtraData []byte
 	}{
 		{
@@ -339,6 +340,16 @@ func TestCreateIdentityEntry(t *testing.T) {
 			expectedCode: codes.Unknown,
 		},
 		{
+			name: "tile read panic",
+			req:  validReq,
+			addFn: func() (*rekor_pb.TransparencyLogEntry, error) {
+				return nil, fmt.Errorf("building inclusion proof: %w", tessera.ErrTileReadPanic)
+			},
+			expectError:       fmt.Errorf("internal server error"),
+			expectedCode:      codes.Internal,
+			expectPanicMetric: true,
+		},
+		{
 			name: "index out of bounds",
 			req:  validReq,
 			addFn: func() (*rekor_pb.TransparencyLogEntry, error) {
@@ -369,6 +380,7 @@ func TestCreateIdentityEntry(t *testing.T) {
 
 			beforeNew := counterValue(t, "rekor_v2_new_identity_entries")
 			beforeDup := counterValue(t, "rekor_v2_duplicate_identity_entries")
+			beforePanics := counterValue(t, "rekor_v2_grpc_req_panics_recovered_total")
 
 			stream := &mockTransportStream{}
 			ctx := grpc.NewContextWithServerTransportStream(context.Background(), stream)
@@ -402,6 +414,11 @@ func TestCreateIdentityEntry(t *testing.T) {
 				assert.Equal(t, test.expectedCode, s.Code())
 				assert.ErrorContains(t, gotErr, test.expectError.Error())
 			}
+			wantPanics := float64(0)
+			if test.expectPanicMetric {
+				wantPanics = 1
+			}
+			assert.Equal(t, wantPanics, counterValue(t, "rekor_v2_grpc_req_panics_recovered_total")-beforePanics)
 		})
 	}
 }

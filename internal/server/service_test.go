@@ -52,6 +52,7 @@ func TestCreateEntry(t *testing.T) {
 		clientSigningAlgorithms []string
 		expectError             error
 		expectedCode            codes.Code
+		expectPanicMetric       bool
 	}{
 		{
 			name: "valid hashedrekord",
@@ -176,6 +177,34 @@ func TestCreateEntry(t *testing.T) {
 			expectedCode:            codes.Unknown,
 		},
 		{
+			name: "tile read panic",
+			req: &pb.CreateEntryRequest{
+				Spec: &pb.CreateEntryRequest_HashedRekordRequestV002{
+					HashedRekordRequestV002: &pb.HashedRekordRequestV002{
+						Signature: &pb.Signature{
+							Content: b64DecodeOrDie(t, "MEYCIQC59oLS3MsCqm0xCxPOy+8FdQK4RYCZE036s3q1ECfcagIhAJ4ATXlCSdFrklKAS8No0PsAE9uLi37TCbIfRXASJTTb"),
+							Verifier: &pb.Verifier{
+								Verifier: &pb.Verifier_PublicKey{
+									PublicKey: &pb.PublicKey{
+										RawBytes: b64DecodeOrDie(t, "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEeLw7gX40qy1z7JUhGMAaaDITbV7p2D+C5G9xPEsy/PVAo9H0mgS4NYzpGirkXxBht+IvvL19WR1X9ANXha5ldQ=="),
+									},
+								},
+								KeyDetails: v1.PublicKeyDetails_PKIX_ECDSA_P256_SHA_256,
+							},
+						},
+						Digest: hexDecodeOrDie(t, "5b3513f580c8397212ff2c8f459c199efc0c90e4354a5f3533adf0a3fff3a530"),
+					},
+				},
+			},
+			addFn: func() (*rekor_pb.TransparencyLogEntry, error) {
+				return nil, fmt.Errorf("building inclusion proof: %w", tessera.ErrTileReadPanic)
+			},
+			clientSigningAlgorithms: []string{"ecdsa-sha2-256-nistp256"},
+			expectError:             fmt.Errorf("internal server error"),
+			expectedCode:            codes.Internal,
+			expectPanicMetric:       true,
+		},
+		{
 			name: "failed integration",
 			req: &pb.CreateEntryRequest{
 				Spec: &pb.CreateEntryRequest_HashedRekordRequestV002{
@@ -236,7 +265,13 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEeLw7gX40qy1z7JUhGMAaaDITbV7p
 				t.Fatal(err)
 			}
 			server := NewServer(storage, false, algReg, []byte{1})
+			beforePanics := counterValue(t, "rekor_v2_grpc_req_panics_recovered_total")
 			gotTle, gotErr := server.CreateEntry(context.Background(), test.req)
+			wantPanics := float64(0)
+			if test.expectPanicMetric {
+				wantPanics = 1
+			}
+			assert.Equal(t, wantPanics, counterValue(t, "rekor_v2_grpc_req_panics_recovered_total")-beforePanics)
 			if test.expectError == nil {
 				assert.NoError(t, gotErr)
 				assert.NotNil(t, gotTle)

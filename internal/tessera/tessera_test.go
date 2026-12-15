@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	logformat "github.com/transparency-dev/formats/log"
 	"github.com/transparency-dev/merkle/rfc6962"
 	"github.com/transparency-dev/tessera"
+	"github.com/transparency-dev/tessera/client"
 )
 
 func TestAdd(t *testing.T) {
@@ -41,11 +43,13 @@ gb/AnEEsBNpTobDduU3OSNaiTp6liYf31FoE6AB/s8o=
 
 — test.origin AAAAAW5vb3AKMQpnYi9BbkVFc0JOcFRvYkRkdVUzT1NOYWlUcDZsaVlmMzFGb0U2QUIvczhvPQo=`), nil
 	}
+	readTile := func(_ context.Context, _, _ uint64, _ uint8) ([]byte, error) {
+		return tileHash, nil
+	}
 	s := storage{
-		awaiter: tessera.NewPublicationAwaiter(ctx, readCheckpoint, 10*time.Millisecond),
-		readTileFn: func(_ context.Context, _, _ uint64, _ uint8) ([]byte, error) {
-			return tileHash, nil
-		},
+		awaiter:    tessera.NewPublicationAwaiter(ctx, readCheckpoint, 10*time.Millisecond),
+		readTileFn: readTile,
+		proofs:     mustTileCache(t, readTile),
 	}
 	entry := tessera.NewEntry([]byte("stuff"))
 	tests := []struct {
@@ -96,6 +100,12 @@ gb/AnEEsBNpTobDduU3OSNaiTp6liYf31FoE6AB/s8o=
 			assert.Equal(t, test.expectHash, got.InclusionProof.RootHash)
 			assert.Equal(t, test.expectBody, got.CanonicalizedBody)
 		})
+	}
+}
+
+func TestNewStorageRejectsNegativeTileCacheSize(t *testing.T) {
+	if _, _, err := NewStorage(t.Context(), "test.origin", nil, nil, -1); err == nil {
+		t.Fatal("expected an error for a negative tile cache size")
 	}
 }
 
@@ -210,7 +220,7 @@ func TestAddOrGet(t *testing.T) {
 			expectHashes:           [][]byte{otherLeaf, thirdLeaf},
 			expectCheckpoint:       cpSize3,
 			expectCheckpointCalled: true,
-			expectTileCalls:        2,
+			expectTileCalls:        4, // each failed shared read is tried tileReadAttempts times
 		},
 		{
 			name:      "duplicate tile read failure with checkpoint error preserves original error",
@@ -226,7 +236,7 @@ func TestAddOrGet(t *testing.T) {
 			},
 			expectErr:              "tile unavailable",
 			expectCheckpointCalled: true,
-			expectTileCalls:        1,
+			expectTileCalls:        3, // each failed shared read is tried tileReadAttempts times
 		},
 		{
 			name:      "duplicate unchanged checkpoint skips second proof build",
@@ -242,7 +252,7 @@ func TestAddOrGet(t *testing.T) {
 			},
 			expectErr:              "tile unavailable",
 			expectCheckpointCalled: true,
-			expectTileCalls:        1,
+			expectTileCalls:        3, // each failed shared read is tried tileReadAttempts times
 		},
 		{
 			name:      "duplicate retry failure surfaces retry error",
@@ -261,7 +271,7 @@ func TestAddOrGet(t *testing.T) {
 			},
 			expectErr:              "retry failure",
 			expectCheckpointCalled: true,
-			expectTileCalls:        2,
+			expectTileCalls:        6, // each failed shared read is tried tileReadAttempts times
 		},
 		{
 			name:      "duplicate canceled context does not retry",
@@ -294,69 +304,77 @@ func TestAddOrGet(t *testing.T) {
 			},
 			expectErr:              "tile unavailable",
 			expectCheckpointCalled: false,
-			expectTileCalls:        1,
+			expectTileCalls:        3, // each failed shared read is tried tileReadAttempts times
 		},
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			testCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			var readTileCalls int
-			readTileFn := test.readTileFn
-			if readTileFn != nil {
-				orig := readTileFn
-				readTileFn = func(ctx context.Context, l, i uint64, p uint8) ([]byte, error) {
-					readTileCalls++
-					if test.cancelOnTileRead {
-						cancel()
+	// Proofs come from the tile cache if it's enabled, and from storage if
+	// not. Tile read counts include the cache's retries, so they're only
+	// checked with the cache.
+	for _, cached := range []bool{true, false} {
+		for _, test := range tests {
+			t.Run(fmt.Sprintf("%s/cached=%v", test.name, cached), func(t *testing.T) {
+				testCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				var readTileCalls atomic.Int32
+				readTileFn := test.readTileFn
+				if readTileFn != nil {
+					orig := readTileFn
+					readTileFn = func(ctx context.Context, l, i uint64, p uint8) ([]byte, error) {
+						readTileCalls.Add(1)
+						if test.cancelOnTileRead {
+							cancel()
+						}
+						return orig(ctx, l, i, p)
 					}
-					return orig(ctx, l, i, p)
 				}
-			}
-			var readCheckpointCalled bool
-			readCheckpointFn := test.readCheckpointFn
-			if readCheckpointFn != nil {
-				orig := readCheckpointFn
-				readCheckpointFn = func(ctx context.Context) ([]byte, error) {
-					readCheckpointCalled = true
-					return orig(ctx)
+				var readCheckpointCalled bool
+				readCheckpointFn := test.readCheckpointFn
+				if readCheckpointFn != nil {
+					orig := readCheckpointFn
+					readCheckpointFn = func(ctx context.Context) ([]byte, error) {
+						readCheckpointCalled = true
+						return orig(ctx)
+					}
 				}
-			}
-			s := storage{
-				awaiter: tessera.NewPublicationAwaiter(testCtx, func(_ context.Context) ([]byte, error) {
-					return test.initialCP, nil
-				}, 5*time.Millisecond),
-				addFn:            test.addFn,
-				readTileFn:       readTileFn,
-				readCheckpointFn: readCheckpointFn,
-			}
-			got, gotDup, gotErr := s.AddOrGet(testCtx, entry)
-			if test.readCheckpointFn != nil {
-				assert.Equal(t, test.expectCheckpointCalled, readCheckpointCalled)
-			}
-			if test.expectTileCalls > 0 {
-				assert.Equal(t, test.expectTileCalls, readTileCalls)
-			}
-			if test.expectErr != "" {
-				require.ErrorContains(t, gotErr, test.expectErr)
-				assert.Nil(t, got)
-				assert.False(t, gotDup)
-				if test.expectVerifyErr {
-					var verifyErr InclusionProofVerificationError
-					assert.ErrorAs(t, gotErr, &verifyErr)
+				s := storage{
+					awaiter: tessera.NewPublicationAwaiter(testCtx, func(_ context.Context) ([]byte, error) {
+						return test.initialCP, nil
+					}, 5*time.Millisecond),
+					addFn:            test.addFn,
+					readTileFn:       readTileFn,
+					readCheckpointFn: readCheckpointFn,
 				}
-				return
-			}
-			require.NoError(t, gotErr)
-			assert.Equal(t, test.expectDup, gotDup)
-			assert.Equal(t, int64(0), got.LogIndex)
-			assert.Equal(t, test.expectTreeSize, got.InclusionProof.TreeSize)
-			assert.Equal(t, test.expectHash, got.InclusionProof.RootHash)
-			assert.Equal(t, test.expectHashes, got.InclusionProof.Hashes)
-			assert.Equal(t, string(test.expectCheckpoint), got.InclusionProof.Checkpoint.Envelope)
-			assert.Equal(t, entry.Data(), got.CanonicalizedBody)
-		})
+				if cached {
+					s.proofs = mustTileCache(t, readTileFn)
+				}
+				got, gotDup, gotErr := s.AddOrGet(testCtx, entry)
+				if test.readCheckpointFn != nil {
+					assert.Equal(t, test.expectCheckpointCalled, readCheckpointCalled)
+				}
+				if cached && test.expectTileCalls > 0 {
+					assert.Equal(t, int32(test.expectTileCalls), readTileCalls.Load())
+				}
+				if test.expectErr != "" {
+					require.ErrorContains(t, gotErr, test.expectErr)
+					assert.Nil(t, got)
+					assert.False(t, gotDup)
+					if test.expectVerifyErr {
+						var verifyErr InclusionProofVerificationError
+						assert.ErrorAs(t, gotErr, &verifyErr)
+					}
+					return
+				}
+				require.NoError(t, gotErr)
+				assert.Equal(t, test.expectDup, gotDup)
+				assert.Equal(t, int64(0), got.LogIndex)
+				assert.Equal(t, test.expectTreeSize, got.InclusionProof.TreeSize)
+				assert.Equal(t, test.expectHash, got.InclusionProof.RootHash)
+				assert.Equal(t, test.expectHashes, got.InclusionProof.Hashes)
+				assert.Equal(t, string(test.expectCheckpoint), got.InclusionProof.Checkpoint.Envelope)
+				assert.Equal(t, entry.Data(), got.CanonicalizedBody)
+			})
+		}
 	}
 }
 
@@ -427,10 +445,51 @@ quorum o1`
 	assert.NoError(t, err)
 }
 
+func TestAddPurgesTilesOnVerificationFailure(t *testing.T) {
+	ctx := t.Context()
+	entry := tessera.NewEntry([]byte("stuff"))
+	leafHash := entry.LeafHash()
+	otherLeaf := tessera.NewEntry([]byte("other")).LeafHash()
+	cp := append(logformat.Checkpoint{Origin: "test.origin", Size: 2, Hash: rfc6962.DefaultHasher.HashChildren(leafHash, otherLeaf)}.Marshal(), []byte("\n— test.origin AAAA\n")...)
+	// The first read returns a tile of the right size with a wrong hash in
+	// it; later reads are correct.
+	var reads atomic.Int32
+	readTile := func(_ context.Context, _, _ uint64, _ uint8) ([]byte, error) {
+		if reads.Add(1) == 1 {
+			return append(append([]byte{}, leafHash...), make([]byte, 32)...), nil
+		}
+		return append(append([]byte{}, leafHash...), otherLeaf...), nil
+	}
+	s := storage{
+		awaiter: tessera.NewPublicationAwaiter(ctx, func(context.Context) ([]byte, error) { return cp, nil }, 5*time.Millisecond),
+		addFn: func(context.Context, *tessera.Entry) tessera.IndexFuture {
+			return func() (tessera.Index, error) { return tessera.Index{Index: 0}, nil }
+		},
+		readTileFn: readTile,
+		proofs:     mustTileCache(t, readTile),
+	}
+	_, err := s.Add(ctx, entry)
+	var verifyErr InclusionProofVerificationError
+	require.ErrorAs(t, err, &verifyErr)
+	got, err := s.Add(ctx, entry)
+	require.NoError(t, err, "the bad tile stayed cached")
+	assert.Equal(t, [][]byte{otherLeaf}, got.InclusionProof.Hashes)
+	assert.Equal(t, int32(2), reads.Load())
+}
+
 func hexDecodeOrDie(t *testing.T, text string) []byte {
 	decoded, err := hex.DecodeString(text)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return decoded
+}
+
+func mustTileCache(t *testing.T, fetch client.TileFetcherFunc) *tileCache {
+	t.Helper()
+	tc, err := newTileCache(context.Background(), fetch, RecommendedTileCacheSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tc
 }
