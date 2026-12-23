@@ -28,7 +28,7 @@ message PublicKeyCredential {
     enum Algorithm {
         ALGORITHM_UNSPECIFIED = 0;
         // ML-DSA-44 raw 1,312-byte public key and 2,420-byte signature (FIPS 204).
-        ML_DSA_44 = 6;
+        ML_DSA_44 = 1;
     }
 
     // The raw public key bytes used to verify the signature, encoded as defined by algorithm

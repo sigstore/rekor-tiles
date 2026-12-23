@@ -41,18 +41,18 @@ type PublicKeyCredential_Algorithm int32
 const (
 	PublicKeyCredential_ALGORITHM_UNSPECIFIED PublicKeyCredential_Algorithm = 0
 	// ML-DSA-44 raw 1,312-byte public key and 2,420-byte signature (FIPS 204).
-	PublicKeyCredential_ML_DSA_44 PublicKeyCredential_Algorithm = 6
+	PublicKeyCredential_ML_DSA_44 PublicKeyCredential_Algorithm = 1
 )
 
 // Enum value maps for PublicKeyCredential_Algorithm.
 var (
 	PublicKeyCredential_Algorithm_name = map[int32]string{
 		0: "ALGORITHM_UNSPECIFIED",
-		6: "ML_DSA_44",
+		1: "ML_DSA_44",
 	}
 	PublicKeyCredential_Algorithm_value = map[string]int32{
 		"ALGORITHM_UNSPECIFIED": 0,
-		"ML_DSA_44":             6,
+		"ML_DSA_44":             1,
 	}
 )
 
@@ -308,7 +308,7 @@ const file_rekor_v2_identity_proto_rawDesc = "" +
 	"\acontext\x18\x04 \x01(\fR\acontext\"5\n" +
 	"\tAlgorithm\x12\x19\n" +
 	"\x15ALGORITHM_UNSPECIFIED\x10\x00\x12\r\n" +
-	"\tML_DSA_44\x10\x06\"+\n" +
+	"\tML_DSA_44\x10\x01\"+\n" +
 	"\x0eOidcCredential\x12\x19\n" +
 	"\x05token\x18\x01 \x01(\tB\x03\xe0A\x02R\x05token\"\xcc\x01\n" +
 	"\x13IdentityRequestV001\x12K\n" +

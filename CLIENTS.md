@@ -607,13 +607,13 @@ cat artifact | openssl dgst -binary -sha256 > artifact_dgst
 
 #### With an ML-DSA-44 public key
 
-Generate an `ML-DSA-44` key pair (requires OpenSSL 3.5+), extract the 1,312-byte raw public key, and sign the `c2sp.org/idleaf-tlog` payload (`"c2sp.org/idleaf-tlog\x00" || 0x01 || SHA256(0x06 || raw_pub) || SHA256(message)`):
+Generate an `ML-DSA-44` key pair (requires OpenSSL 3.5+), extract the 1,312-byte raw public key, and sign the `c2sp.org/idleaf-tlog` payload (`"c2sp.org/idleaf-tlog\x00" || 0x01 || SHA256(0x01 || raw_pub) || SHA256(message)`):
 
 ```bash
 openssl genpkey -algorithm ML-DSA-44 -out mldsa44_private.pem && openssl pkey -in mldsa44_private.pem -pubout -out mldsa44_public.pem
 openssl pkey -pubin -in mldsa44_public.pem -outform DER | tail -c 1312 > mldsa44_public.raw
 printf 'c2sp.org/idleaf-tlog\000\001' > sig_payload
-(printf '\006'; cat mldsa44_public.raw) | openssl dgst -binary -sha256 >> sig_payload
+(printf '\001'; cat mldsa44_public.raw) | openssl dgst -binary -sha256 >> sig_payload
 cat artifact_dgst | openssl dgst -binary -sha256 >> sig_payload
 openssl pkeyutl -sign -inkey mldsa44_private.pem -rawin -in sig_payload -out artifact.sig
 openssl pkeyutl -verify -pubin -inkey mldsa44_public.pem -rawin -in sig_payload -sigfile artifact.sig # Should return Signature Verified Successfully

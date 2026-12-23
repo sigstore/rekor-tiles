@@ -36,9 +36,9 @@ import (
 const (
 	SpecDomainSeparator = "c2sp.org/idleaf-tlog"
 	LeafVersion         = byte(0x01)
-	ReceiptTypeNull     = byte(0x00)
-	// ReceiptType values are loosely aligned with c2sp.org/signed-note@v1.1.0#signature-types.
-	ReceiptTypeMLDSA44 = byte(0x06)
+	// ReceiptType values are assigned by c2sp.org/idleaf-tlog. PublicKeyCredential_Algorithm uses the same values.
+	ReceiptTypeNull    = byte(0x00)
+	ReceiptTypeMLDSA44 = byte(0x01)
 	ContextKeyName     = "context"
 )
 
