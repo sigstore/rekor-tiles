@@ -89,7 +89,7 @@ func TestToLogEntry(t *testing.T) {
 	assert.Equal(t, fmt.Appendf(nil, "%s:%s", ContextKeyName, hex.EncodeToString(req.GetPublicKey().GetContext())), extraData)
 
 	leafOwnerHash := sha256.Sum256(append([]byte{ReceiptTypeMLDSA44}, req.GetPublicKey().GetPublicKey()...))
-	assert.Equal(t, leafOwnerHash[:], leafBytes[1:33]) // H(0x06 || raw ML-DSA-44 pubkey)
+	assert.Equal(t, leafOwnerHash[:], leafBytes[1:33]) // H(0x01 || raw ML-DSA-44 pubkey)
 
 	msgHash := sha256.Sum256(req.GetMessage())
 	assert.Equal(t, msgHash[:], leafBytes[33:65]) // H(H(data))
@@ -455,12 +455,12 @@ func TestKnownAnswerVectors(t *testing.T) {
 		require.NoError(t, err)
 		rawPub := priv.PublicKey().Bytes()
 		ownerHash := sha256.Sum256(append([]byte{ReceiptTypeMLDSA44}, rawPub...))
-		require.Equal(t, "8a28d0c302b0f890f222fcae0112a980456f5dfc407c7b98ce4fcb301fe40224", hex.EncodeToString(ownerHash[:]))
+		require.Equal(t, "bdc349505f83049bda49bc8fd83aa13f650e0af3755fa33eba8a3f16670d404a", hex.EncodeToString(ownerHash[:]))
 
 		ctxHash := sha256.Sum256([]byte("c2sp-idleaf-tlog-kat-context"))
 		expectedPrefix, err := hex.DecodeString(
 			"01" +
-				"8a28d0c302b0f890f222fcae0112a980456f5dfc407c7b98ce4fcb301fe40224" +
+				"bdc349505f83049bda49bc8fd83aa13f650e0af3755fa33eba8a3f16670d404a" +
 				"add1414dad2b54c99fe2f92d70ad222b495a13a7177bd452da1f3076f4970439" +
 				"b91ddd26f104c7b05ddf760898219215fc2bd0a37374aeed6723cc98deddf3e5" +
 				"9e40e924521ccd9e6720972a292bd35858aa0a4c7b9e598a34bd9055d7867ed7",
@@ -471,7 +471,7 @@ func TestKnownAnswerVectors(t *testing.T) {
 		sig, err := priv.SignDeterministic(payload, nil)
 		require.NoError(t, err)
 		sigHash := sha256.Sum256(sig)
-		require.Equal(t, "46e4742b1f2a45d74cd69bb9b70cf72b53ca557e456b42eeacca44b5f071dec9", hex.EncodeToString(sigHash[:]))
+		require.Equal(t, "1aa32bef8697a31218e24acf5153b1131c3fd0787988b3d6277e51f7b9ce13c5", hex.EncodeToString(sigHash[:]))
 
 		cred := &pb.PublicKeyCredential{
 			Algorithm: pb.PublicKeyCredential_ML_DSA_44,
@@ -488,17 +488,17 @@ func TestKnownAnswerVectors(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t,
 			"01"+
-				"8a28d0c302b0f890f222fcae0112a980456f5dfc407c7b98ce4fcb301fe40224"+
+				"bdc349505f83049bda49bc8fd83aa13f650e0af3755fa33eba8a3f16670d404a"+
 				"add1414dad2b54c99fe2f92d70ad222b495a13a7177bd452da1f3076f4970439"+
 				"b91ddd26f104c7b05ddf760898219215fc2bd0a37374aeed6723cc98deddf3e5"+
 				"9e40e924521ccd9e6720972a292bd35858aa0a4c7b9e598a34bd9055d7867ed7"+
-				"46e4742b1f2a45d74cd69bb9b70cf72b53ca557e456b42eeacca44b5f071dec9",
+				"1aa32bef8697a31218e24acf5153b1131c3fd0787988b3d6277e51f7b9ce13c5",
 			hex.EncodeToString(leafBytes),
 		)
 
 		entryHash, err := ToEntryHash(msgHash[:], cred)
 		require.NoError(t, err)
-		assert.Equal(t, "8664cdce5548f53baf0acd1e1b47f362699c73d864cffa69266b5b6cb7b535b1", hex.EncodeToString(entryHash))
+		assert.Equal(t, "87aaf61eb6fe3613ef7e0541f30efe358fa7934f68b99048afd3c83fbbb14834", hex.EncodeToString(entryHash))
 	})
 
 	t.Run("OIDC", func(t *testing.T) {
