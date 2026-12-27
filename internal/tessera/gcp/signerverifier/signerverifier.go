@@ -25,7 +25,7 @@ import (
 	"slices"
 	"time"
 
-	grpc_retry "github.com/grpc-ecosystem/go-grpc-middleware/retry"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/retry"
 	sv "github.com/sigstore/rekor-tiles/v2/internal/signerverifier"
 	"github.com/sigstore/sigstore/pkg/signature"
 
@@ -61,8 +61,8 @@ func newGCPKEK(ctx context.Context, kmsKey string) (tink.AEAD, error) {
 
 // KMSRPCOptions returns the retry options for GCP KMS calls, to be passed to WithKMS.
 func KMSRPCOptions(retries uint, perRetryTimeout time.Duration) []signature.RPCOption {
-	callOpts := []grpc_retry.CallOption{grpc_retry.WithMax(retries), grpc_retry.WithPerRetryTimeout(perRetryTimeout)}
+	callOpts := []retry.CallOption{retry.WithMax(retries), retry.WithPerRetryTimeout(perRetryTimeout)}
 	return []signature.RPCOption{
-		gcp.WithGoogleAPIClientOption(option.WithGRPCDialOption(grpc.WithUnaryInterceptor(grpc_retry.UnaryClientInterceptor(callOpts...)))),
+		gcp.WithGoogleAPIClientOption(option.WithGRPCDialOption(grpc.WithUnaryInterceptor(retry.UnaryClientInterceptor(callOpts...)))),
 	}
 }
