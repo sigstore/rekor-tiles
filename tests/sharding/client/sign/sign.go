@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/x509"
 	"encoding/pem"
@@ -57,7 +58,7 @@ func main() {
 	}
 
 	content := &sign.PlainData{
-		Data: artifact,
+		DataReader: bytes.NewReader(artifact),
 	}
 
 	keypair, err := key()
