@@ -18,15 +18,24 @@ package signerverifier
 
 import (
 	"context"
+	"crypto"
 	"errors"
+	"net"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	sv "github.com/sigstore/rekor-tiles/v2/internal/signerverifier"
 	"github.com/sigstore/sigstore/pkg/signature/kms"
+	"github.com/sigstore/sigstore/pkg/signature/kms/gcp"
 	"github.com/tink-crypto/tink-go/v2/tink"
+	"google.golang.org/api/option"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 // gcpKMSScheme is the reference scheme registered by the GCP KMS provider. It is
@@ -100,12 +109,31 @@ func TestGCPKEKProviderNotOverridable(t *testing.T) {
 	}
 }
 
+// TestKMSRPCOptions checks that KMS calls are retried up to the configured limit.
 func TestKMSRPCOptions(t *testing.T) {
-	opts := KMSRPCOptions(3, 10*time.Second)
-	if len(opts) != 1 {
-		t.Fatalf("expected 1 RPC option, got %d", len(opts))
+	var calls atomic.Int32
+	server := grpc.NewServer(grpc.UnknownServiceHandler(func(any, grpc.ServerStream) error {
+		calls.Add(1)
+		// The KMS client doesn't retry ResourceExhausted by itself.
+		return status.Error(codes.ResourceExhausted, "try again")
+	}))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if opts[0] == nil {
-		t.Error("expected a non-nil RPC option")
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+
+	opts := append(KMSRPCOptions(3, 10*time.Second),
+		gcp.WithGoogleAPIClientOption(option.WithEndpoint(listener.Addr().String())),
+		gcp.WithGoogleAPIClientOption(option.WithoutAuthentication()),
+		gcp.WithGoogleAPIClientOption(option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials()))),
+	)
+	// Loading the key requests its metadata. The call fails, and the error is
+	// only returned once the signer is used.
+	_, _ = kms.Get(t.Context(), gcpKMSScheme+"projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1", crypto.SHA256, opts...)
+
+	if got := calls.Load(); got != 3 {
+		t.Errorf("got %d KMS calls, want 3", got)
 	}
 }
