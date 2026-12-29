@@ -18,7 +18,7 @@
 // 	protoc        v7.34.1
 // source: rekor/v2/hashedrekord.proto
 
-package protobuf
+package messages
 
 import (
 	v1 "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
@@ -156,8 +156,8 @@ const file_rekor_v2_hashedrekord_proto_rawDesc = "" +
 	"\tsignature\x18\x02 \x01(\v2 .dev.sigstore.rekor.v2.SignatureB\x03\xe0A\x02R\tsignature\"\x9c\x01\n" +
 	"\x18HashedRekordLogEntryV002\x12;\n" +
 	"\x04data\x18\x01 \x01(\v2\".dev.sigstore.common.v1.HashOutputB\x03\xe0A\x02R\x04data\x12C\n" +
-	"\tsignature\x18\x02 \x01(\v2 .dev.sigstore.rekor.v2.SignatureB\x03\xe0A\x02R\tsignatureB\x85\x01\n" +
-	"\x1bdev.sigstore.proto.rekor.v2B\x13RekorV2HashedRekordP\x01Z9github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
+	"\tsignature\x18\x02 \x01(\v2 .dev.sigstore.rekor.v2.SignatureB\x03\xe0A\x02R\tsignatureB\x8e\x01\n" +
+	"\x1bdev.sigstore.proto.rekor.v2B\x13RekorV2HashedRekordP\x01ZBgithub.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
 
 var (
 	file_rekor_v2_hashedrekord_proto_rawDescOnce sync.Once

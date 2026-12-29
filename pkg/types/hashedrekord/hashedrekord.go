@@ -22,7 +22,7 @@ import (
 	"github.com/cyberphone/json-canonicalization/go/src/webpki.org/jsoncanonicalizer"
 	v1 "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
 	"github.com/sigstore/rekor-tiles/v2/internal/algorithmregistry"
-	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf"
+	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages"
 	pbverifier "github.com/sigstore/rekor-tiles/v2/pkg/types/verifier"
 	"github.com/sigstore/rekor-tiles/v2/pkg/verifier"
 	"github.com/sigstore/rekor-tiles/v2/pkg/verifier/certificate"

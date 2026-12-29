@@ -18,7 +18,7 @@
 // 	protoc        v7.34.1
 // source: rekor/v2/entry.proto
 
-package protobuf
+package messages
 
 import (
 	_ "google.golang.org/genproto/googleapis/api/annotations"
@@ -289,8 +289,8 @@ const file_rekor_v2_entry_proto_rawDesc = "" +
 	"\x12CreateEntryRequest\x12r\n" +
 	"\x1ahashed_rekord_request_v002\x18\x01 \x01(\v2..dev.sigstore.rekor.v2.HashedRekordRequestV002B\x03\xe0A\x02H\x00R\x17hashedRekordRequestV002\x12X\n" +
 	"\x11dsse_request_v002\x18\x02 \x01(\v2&.dev.sigstore.rekor.v2.DSSERequestV002B\x02\x18\x01H\x00R\x0fdsseRequestV002B\x06\n" +
-	"\x04specB~\n" +
-	"\x1bdev.sigstore.proto.rekor.v2B\fRekorV2EntryP\x01Z9github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
+	"\x04specB\x87\x01\n" +
+	"\x1bdev.sigstore.proto.rekor.v2B\fRekorV2EntryP\x01ZBgithub.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
 
 var (
 	file_rekor_v2_entry_proto_rawDescOnce sync.Once

@@ -18,7 +18,7 @@
 // 	protoc        v7.34.1
 // source: rekor/v2/verifier.proto
 
-package protobuf
+package messages
 
 import (
 	v1 "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
@@ -247,8 +247,8 @@ const file_rekor_v2_verifier_proto_rawDesc = "" +
 	"\bverifier\"l\n" +
 	"\tSignature\x12\x1d\n" +
 	"\acontent\x18\x01 \x01(\fB\x03\xe0A\x02R\acontent\x12@\n" +
-	"\bverifier\x18\x02 \x01(\v2\x1f.dev.sigstore.rekor.v2.VerifierB\x03\xe0A\x02R\bverifierB\x81\x01\n" +
-	"\x1bdev.sigstore.proto.rekor.v2B\x0fRekorV2VerifierP\x01Z9github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
+	"\bverifier\x18\x02 \x01(\v2\x1f.dev.sigstore.rekor.v2.VerifierB\x03\xe0A\x02R\bverifierB\x8a\x01\n" +
+	"\x1bdev.sigstore.proto.rekor.v2B\x0fRekorV2VerifierP\x01ZBgithub.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
 
 var (
 	file_rekor_v2_verifier_proto_rawDescOnce sync.Once

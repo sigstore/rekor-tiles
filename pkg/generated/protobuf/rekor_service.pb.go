@@ -23,6 +23,7 @@ package protobuf
 import (
 	_ "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options"
 	v1 "github.com/sigstore/protobuf-specs/gen/pb-go/rekor/v1"
+	messages "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	httpbody "google.golang.org/genproto/googleapis/api/httpbody"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -177,12 +178,12 @@ func file_rekor_v2_rekor_service_proto_rawDescGZIP() []byte {
 
 var file_rekor_v2_rekor_service_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_rekor_v2_rekor_service_proto_goTypes = []any{
-	(*TileRequest)(nil),             // 0: dev.sigstore.rekor.v2.TileRequest
-	(*EntryBundleRequest)(nil),      // 1: dev.sigstore.rekor.v2.EntryBundleRequest
-	(*CreateEntryRequest)(nil),      // 2: dev.sigstore.rekor.v2.CreateEntryRequest
-	(*emptypb.Empty)(nil),           // 3: google.protobuf.Empty
-	(*v1.TransparencyLogEntry)(nil), // 4: dev.sigstore.rekor.v1.TransparencyLogEntry
-	(*httpbody.HttpBody)(nil),       // 5: google.api.HttpBody
+	(*TileRequest)(nil),                 // 0: dev.sigstore.rekor.v2.TileRequest
+	(*EntryBundleRequest)(nil),          // 1: dev.sigstore.rekor.v2.EntryBundleRequest
+	(*messages.CreateEntryRequest)(nil), // 2: dev.sigstore.rekor.v2.CreateEntryRequest
+	(*emptypb.Empty)(nil),               // 3: google.protobuf.Empty
+	(*v1.TransparencyLogEntry)(nil),     // 4: dev.sigstore.rekor.v1.TransparencyLogEntry
+	(*httpbody.HttpBody)(nil),           // 5: google.api.HttpBody
 }
 var file_rekor_v2_rekor_service_proto_depIdxs = []int32{
 	2, // 0: dev.sigstore.rekor.v2.Rekor.CreateEntry:input_type -> dev.sigstore.rekor.v2.CreateEntryRequest
@@ -205,7 +206,6 @@ func file_rekor_v2_rekor_service_proto_init() {
 	if File_rekor_v2_rekor_service_proto != nil {
 		return
 	}
-	file_rekor_v2_entry_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

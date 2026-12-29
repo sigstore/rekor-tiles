@@ -23,6 +23,7 @@ package protobuf
 import (
 	context "context"
 	v1 "github.com/sigstore/protobuf-specs/gen/pb-go/rekor/v1"
+	messages "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages"
 	httpbody "google.golang.org/genproto/googleapis/api/httpbody"
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
@@ -50,7 +51,7 @@ const (
 // and for log monitors and witnesses to audit/inspect the log
 type RekorClient interface {
 	// Create an entry in the log
-	CreateEntry(ctx context.Context, in *CreateEntryRequest, opts ...grpc.CallOption) (*v1.TransparencyLogEntry, error)
+	CreateEntry(ctx context.Context, in *messages.CreateEntryRequest, opts ...grpc.CallOption) (*v1.TransparencyLogEntry, error)
 	// Get a tile from the log
 	GetTile(ctx context.Context, in *TileRequest, opts ...grpc.CallOption) (*httpbody.HttpBody, error)
 	// Get an entry bundle from the log
@@ -67,7 +68,7 @@ func NewRekorClient(cc grpc.ClientConnInterface) RekorClient {
 	return &rekorClient{cc}
 }
 
-func (c *rekorClient) CreateEntry(ctx context.Context, in *CreateEntryRequest, opts ...grpc.CallOption) (*v1.TransparencyLogEntry, error) {
+func (c *rekorClient) CreateEntry(ctx context.Context, in *messages.CreateEntryRequest, opts ...grpc.CallOption) (*v1.TransparencyLogEntry, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(v1.TransparencyLogEntry)
 	err := c.cc.Invoke(ctx, Rekor_CreateEntry_FullMethodName, in, out, cOpts...)
@@ -115,7 +116,7 @@ func (c *rekorClient) GetCheckpoint(ctx context.Context, in *emptypb.Empty, opts
 // and for log monitors and witnesses to audit/inspect the log
 type RekorServer interface {
 	// Create an entry in the log
-	CreateEntry(context.Context, *CreateEntryRequest) (*v1.TransparencyLogEntry, error)
+	CreateEntry(context.Context, *messages.CreateEntryRequest) (*v1.TransparencyLogEntry, error)
 	// Get a tile from the log
 	GetTile(context.Context, *TileRequest) (*httpbody.HttpBody, error)
 	// Get an entry bundle from the log
@@ -132,7 +133,7 @@ type RekorServer interface {
 // pointer dereference when methods are called.
 type UnimplementedRekorServer struct{}
 
-func (UnimplementedRekorServer) CreateEntry(context.Context, *CreateEntryRequest) (*v1.TransparencyLogEntry, error) {
+func (UnimplementedRekorServer) CreateEntry(context.Context, *messages.CreateEntryRequest) (*v1.TransparencyLogEntry, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateEntry not implemented")
 }
 func (UnimplementedRekorServer) GetTile(context.Context, *TileRequest) (*httpbody.HttpBody, error) {
@@ -166,7 +167,7 @@ func RegisterRekorServer(s grpc.ServiceRegistrar, srv RekorServer) {
 }
 
 func _Rekor_CreateEntry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CreateEntryRequest)
+	in := new(messages.CreateEntryRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -178,7 +179,7 @@ func _Rekor_CreateEntry_Handler(srv interface{}, ctx context.Context, dec func(i
 		FullMethod: Rekor_CreateEntry_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(RekorServer).CreateEntry(ctx, req.(*CreateEntryRequest))
+		return srv.(RekorServer).CreateEntry(ctx, req.(*messages.CreateEntryRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }

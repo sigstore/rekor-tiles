@@ -22,6 +22,7 @@ package protobuf
 
 import (
 	_ "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options"
+	messages "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	httpbody "google.golang.org/genproto/googleapis/api/httpbody"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -51,8 +52,8 @@ const file_rekor_v2_rekor_identity_service_proto_rawDesc = "" +
 	"\x1bdev.sigstore.proto.rekor.v2B\x16RekorV2IdentityServiceP\x01Z9github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
 
 var file_rekor_v2_rekor_identity_service_proto_goTypes = []any{
-	(*IdentityRequestV001)(nil), // 0: dev.sigstore.rekor.v2.IdentityRequestV001
-	(*httpbody.HttpBody)(nil),   // 1: google.api.HttpBody
+	(*messages.IdentityRequestV001)(nil), // 0: dev.sigstore.rekor.v2.IdentityRequestV001
+	(*httpbody.HttpBody)(nil),            // 1: google.api.HttpBody
 }
 var file_rekor_v2_rekor_identity_service_proto_depIdxs = []int32{
 	0, // 0: dev.sigstore.rekor.v2.IdentityRekor.CreateEntry:input_type -> dev.sigstore.rekor.v2.IdentityRequestV001
@@ -69,7 +70,6 @@ func file_rekor_v2_rekor_identity_service_proto_init() {
 	if File_rekor_v2_rekor_identity_service_proto != nil {
 		return
 	}
-	file_rekor_v2_identity_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

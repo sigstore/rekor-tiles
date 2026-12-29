@@ -1,3 +1,4 @@
 /api/openapi/** linguist-generated
 /docs/** linguist-generated
 /pkg/generated/protobuf/** linguist-generated
+/pkg/generated/protobuf/aliases.go -linguist-generated

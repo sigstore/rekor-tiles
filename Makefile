@@ -114,7 +114,7 @@ protos:
 
 clean: ## Remove built binaries and artifacts
 	rm -rf docs/openapi/*
-	rm -rf pkg/generated/protobuf/*
+	find pkg/generated/protobuf -name "*.pb*.go" -delete
 	rm -rf dist
 	rm -rf hack/tools/bin
 	rm -rf rekor-server
