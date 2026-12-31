@@ -16,6 +16,7 @@ import (
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/utilities"
+	"github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/grpclog"
@@ -37,7 +38,7 @@ var (
 
 func request_IdentityRekor_CreateEntry_0(ctx context.Context, marshaler runtime.Marshaler, client IdentityRekorClient, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
 	var (
-		protoReq IdentityRequestV001
+		protoReq messages.IdentityRequestV001
 		metadata runtime.ServerMetadata
 	)
 	if err := marshaler.NewDecoder(req.Body).Decode(&protoReq); err != nil && !errors.Is(err, io.EOF) {
@@ -49,7 +50,7 @@ func request_IdentityRekor_CreateEntry_0(ctx context.Context, marshaler runtime.
 
 func local_request_IdentityRekor_CreateEntry_0(ctx context.Context, marshaler runtime.Marshaler, server IdentityRekorServer, req *http.Request, pathParams map[string]string) (proto.Message, runtime.ServerMetadata, error) {
 	var (
-		protoReq IdentityRequestV001
+		protoReq messages.IdentityRequestV001
 		metadata runtime.ServerMetadata
 	)
 	if err := marshaler.NewDecoder(req.Body).Decode(&protoReq); err != nil && !errors.Is(err, io.EOF) {

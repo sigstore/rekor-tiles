@@ -22,6 +22,7 @@ package protobuf
 
 import (
 	context "context"
+	messages "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages"
 	httpbody "google.golang.org/genproto/googleapis/api/httpbody"
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
@@ -44,7 +45,7 @@ const (
 // A service for Sigstore clients to log identity usage when signing artifacts
 type IdentityRekorClient interface {
 	// Create an identity entry in the log
-	CreateEntry(ctx context.Context, in *IdentityRequestV001, opts ...grpc.CallOption) (*httpbody.HttpBody, error)
+	CreateEntry(ctx context.Context, in *messages.IdentityRequestV001, opts ...grpc.CallOption) (*httpbody.HttpBody, error)
 }
 
 type identityRekorClient struct {
@@ -55,7 +56,7 @@ func NewIdentityRekorClient(cc grpc.ClientConnInterface) IdentityRekorClient {
 	return &identityRekorClient{cc}
 }
 
-func (c *identityRekorClient) CreateEntry(ctx context.Context, in *IdentityRequestV001, opts ...grpc.CallOption) (*httpbody.HttpBody, error) {
+func (c *identityRekorClient) CreateEntry(ctx context.Context, in *messages.IdentityRequestV001, opts ...grpc.CallOption) (*httpbody.HttpBody, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(httpbody.HttpBody)
 	err := c.cc.Invoke(ctx, IdentityRekor_CreateEntry_FullMethodName, in, out, cOpts...)
@@ -72,7 +73,7 @@ func (c *identityRekorClient) CreateEntry(ctx context.Context, in *IdentityReque
 // A service for Sigstore clients to log identity usage when signing artifacts
 type IdentityRekorServer interface {
 	// Create an identity entry in the log
-	CreateEntry(context.Context, *IdentityRequestV001) (*httpbody.HttpBody, error)
+	CreateEntry(context.Context, *messages.IdentityRequestV001) (*httpbody.HttpBody, error)
 	mustEmbedUnimplementedIdentityRekorServer()
 }
 
@@ -83,7 +84,7 @@ type IdentityRekorServer interface {
 // pointer dereference when methods are called.
 type UnimplementedIdentityRekorServer struct{}
 
-func (UnimplementedIdentityRekorServer) CreateEntry(context.Context, *IdentityRequestV001) (*httpbody.HttpBody, error) {
+func (UnimplementedIdentityRekorServer) CreateEntry(context.Context, *messages.IdentityRequestV001) (*httpbody.HttpBody, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateEntry not implemented")
 }
 func (UnimplementedIdentityRekorServer) mustEmbedUnimplementedIdentityRekorServer() {}
@@ -108,7 +109,7 @@ func RegisterIdentityRekorServer(s grpc.ServiceRegistrar, srv IdentityRekorServe
 }
 
 func _IdentityRekor_CreateEntry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(IdentityRequestV001)
+	in := new(messages.IdentityRequestV001)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -120,7 +121,7 @@ func _IdentityRekor_CreateEntry_Handler(srv interface{}, ctx context.Context, de
 		FullMethod: IdentityRekor_CreateEntry_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(IdentityRekorServer).CreateEntry(ctx, req.(*IdentityRequestV001))
+		return srv.(IdentityRekorServer).CreateEntry(ctx, req.(*messages.IdentityRequestV001))
 	}
 	return interceptor(ctx, in, info, handler)
 }

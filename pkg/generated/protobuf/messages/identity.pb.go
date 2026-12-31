@@ -18,7 +18,7 @@
 // 	protoc        v7.34.1
 // source: rekor/v2/identity.proto
 
-package protobuf
+package messages
 
 import (
 	_ "google.golang.org/genproto/googleapis/api/annotations"
@@ -317,8 +317,8 @@ const file_rekor_v2_identity_proto_rawDesc = "" +
 	"\x04oidc\x18\x02 \x01(\v2%.dev.sigstore.rekor.v2.OidcCredentialH\x00R\x04oidc\x12\x1d\n" +
 	"\amessage\x18\x03 \x01(\fB\x03\xe0A\x02R\amessageB\f\n" +
 	"\n" +
-	"credentialB\x81\x01\n" +
-	"\x1bdev.sigstore.proto.rekor.v2B\x0fRekorV2IdentityP\x01Z9github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
+	"credentialB\x8a\x01\n" +
+	"\x1bdev.sigstore.proto.rekor.v2B\x0fRekorV2IdentityP\x01ZBgithub.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
 
 var (
 	file_rekor_v2_identity_proto_rawDescOnce sync.Once

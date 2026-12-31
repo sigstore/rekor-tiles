@@ -27,7 +27,7 @@ import (
 
 	pbs "github.com/sigstore/protobuf-specs/gen/pb-go/rekor/v1"
 	"github.com/sigstore/rekor-tiles/v2/pkg/client"
-	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf"
+	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 

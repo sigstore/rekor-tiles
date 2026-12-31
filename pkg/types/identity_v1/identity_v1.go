@@ -28,7 +28,7 @@ import (
 
 	"github.com/sigstore/fulcio/pkg/identity"
 	"github.com/sigstore/rekor-tiles/v2/internal/algorithmregistry"
-	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf"
+	pb "github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages"
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/transparency-dev/merkle/rfc6962"
 )

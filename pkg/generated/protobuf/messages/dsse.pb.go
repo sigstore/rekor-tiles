@@ -18,7 +18,7 @@
 // 	protoc        v7.34.1
 // source: rekor/v2/dsse.proto
 
-package protobuf
+package messages
 
 import (
 	v1 "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
@@ -176,8 +176,8 @@ const file_rekor_v2_dsse_proto_rawDesc = "" +
 	"\vpayloadHash\x18\x01 \x01(\v2\".dev.sigstore.common.v1.HashOutputB\x02\x18\x01R\vpayloadHash\x12D\n" +
 	"\n" +
 	"signatures\x18\x02 \x03(\v2 .dev.sigstore.rekor.v2.SignatureB\x02\x18\x01R\n" +
-	"signatures:\x02\x18\x01B}\n" +
-	"\x1bdev.sigstore.proto.rekor.v2B\vRekorV2DsseP\x01Z9github.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
+	"signatures:\x02\x18\x01B\x86\x01\n" +
+	"\x1bdev.sigstore.proto.rekor.v2B\vRekorV2DsseP\x01ZBgithub.com/sigstore/rekor-tiles/v2/pkg/generated/protobuf/messages\xea\x02\x13Sigstore::Rekor::V2b\x06proto3"
 
 var (
 	file_rekor_v2_dsse_proto_rawDescOnce sync.Once
